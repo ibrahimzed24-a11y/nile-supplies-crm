@@ -1,0 +1,60 @@
+import type { ReactNode } from "react";
+import Link from "next/link";
+import { requireUser, signOut } from "@/auth";
+
+export const dynamic = "force-dynamic";
+
+const NAV = [
+  { href: "/dashboard", label: "Overview" },
+  { href: "/inquiries", label: "Inquiries" },
+  { href: "/orders", label: "Orders" },
+  { href: "/buyers", label: "Buyers" },
+  { href: "/suppliers", label: "Suppliers" },
+];
+
+async function logout() {
+  "use server";
+  await signOut({ redirectTo: "/login" });
+}
+
+export default async function DashboardLayout({ children }: { children: ReactNode }) {
+  const user = await requireUser();
+
+  return (
+    <div className="min-h-screen md:flex">
+      <aside className="bg-nile-900 text-white md:w-60 md:shrink-0">
+        <div className="px-6 py-6">
+          <p className="font-serif text-xl">Nile Supplies</p>
+          <p className="text-xs uppercase tracking-[0.2em] text-gold">CRM</p>
+        </div>
+        <nav className="flex gap-1 overflow-x-auto px-3 pb-4 md:flex-col">
+          {NAV.map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              className="rounded-md px-3 py-2 text-sm text-white/80 hover:bg-white/10 hover:text-white"
+            >
+              {item.label}
+            </Link>
+          ))}
+        </nav>
+      </aside>
+      <div className="min-w-0 flex-1">
+        <header className="flex items-center justify-between gap-4 border-b border-stone-200 bg-white px-6 py-3">
+          <p className="truncate text-sm text-stone-500">
+            Signed in as <span className="font-medium text-stone-800">{user.email}</span>
+          </p>
+          <form action={logout}>
+            <button
+              type="submit"
+              className="rounded-md border border-stone-300 px-3 py-1.5 text-sm text-stone-700 hover:bg-stone-50"
+            >
+              Sign out
+            </button>
+          </form>
+        </header>
+        <main className="p-6">{children}</main>
+      </div>
+    </div>
+  );
+}
