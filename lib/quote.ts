@@ -54,3 +54,37 @@ export function formatMoney(n: number) {
 export function formatQuantity(n: number) {
   return n.toLocaleString("en-US", { maximumFractionDigits: 4 });
 }
+
+// Supplier quote link pricing: freight is 10% of the supplier's base price, and the Nile Supplies
+// markup of 15% applies to base price plus freight. On the proforma the markup is spread over the
+// goods and the freight line, so the buyer never sees the base price or the markup.
+export const FREIGHT_PERCENT = 10;
+export const MARKUP_PERCENT = 15;
+
+export type SupplierPricing = {
+  basePrice: number;
+  freight: number;
+  subtotal: number;
+  markupAmount: number;
+  total: number;
+  buyerGoods: number;
+  buyerFreight: number;
+};
+
+export function calculateSupplierPricing(basePrice: number): SupplierPricing {
+  const base = toCents(basePrice);
+  const freight = Math.round((base * FREIGHT_PERCENT) / 100);
+  const subtotal = base + freight;
+  const markup = Math.round((subtotal * MARKUP_PERCENT) / 100);
+  const total = subtotal + markup;
+  const goods = Math.round((base * (100 + MARKUP_PERCENT)) / 100);
+  return {
+    basePrice: base / 100,
+    freight: freight / 100,
+    subtotal: subtotal / 100,
+    markupAmount: markup / 100,
+    total: total / 100,
+    buyerGoods: goods / 100,
+    buyerFreight: (total - goods) / 100,
+  };
+}

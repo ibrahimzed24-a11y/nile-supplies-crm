@@ -69,3 +69,14 @@ export async function getUser() {
   if (!email || !isAllowedEmail(email)) return null;
   return { email, name: session?.user?.name ?? null };
 }
+
+// Admin-only actions: the signed-in user must be an active admin in crm_users. Redirects to the
+// login page when signed out and returns null for staff.
+export async function getAdmin() {
+  const user = await requireUser();
+  const rows = await query<{ role: string | null }>(
+    "SELECT role FROM crm_users WHERE lower(email) = $1 AND is_active = true LIMIT 1",
+    [user.email.toLowerCase()],
+  );
+  return rows[0]?.role === "admin" ? user : null;
+}

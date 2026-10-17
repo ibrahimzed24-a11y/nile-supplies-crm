@@ -93,3 +93,23 @@ npm run dev
 - **auth.ts** Auth.js configuration, the requireUser() guard and getUser() for API routes
 - **lib/db.ts** Postgres client, **lib/access.ts** domain rule, **lib/files.ts** Blob storage, **lib/email.ts** Resend, **lib/proforma.ts** PDF
 - **db/schema.sql** initial CRM schema, **db/migrations** later changes
+
+## Supplier quote → proforma → approval → purchase order
+
+Run `db/migrations/004_supplier_quote_automation.sql` once (additive, safe to re-run).
+
+1. **Supplier quote link** (admin, inquiry page → "Supplier quote link & proforma"): creates a random UUID link
+   `/supplier-quote/<token>` tied to the inquiry and supplier, optionally emailed to the supplier. Only the SHA-256 of the
+   token is stored; links expire (1–30 days), are single use, and creating a new one revokes the supplier's older unused links.
+2. **Supplier submits** Base Price (USD total), Lead Time and Validity (1–90 days). The link is consumed and the quote saved in
+   one statement, once per inquiry. Pricing: freight = 10% of base; total = (base + freight) × 1.15.
+3. **Proforma invoice**: the PDF is generated, stored, and emailed through Resend to the buyer with a single-use approval link
+   `https://nilesupplies.com/approve-quote/<token>` (the website redirects it to the CRM). The inquiry becomes **Quoted** only
+   after Resend accepts the email; failures are logged and can be retried from the inquiry page.
+4. **Buyer approval** (`/approve-quote/<token>`): the buyer approves and uploads the SWIFT receipt (PDF/JPG/PNG, ≤ 4 MB). In one
+   statement the token is consumed, an order is created at **Deposit Received** and the receipt is stored on the order.
+5. **Purchase order**: a PO PDF at the supplier's original base price is emailed to the supplier ("Deposit received. Please
+   begin processing this order immediately.") and the order moves to **PO Issued**. A failed send keeps Deposit Received and
+   can be retried from the order page.
+
+Every email is claimed in `email_dispatches` before sending, so retries never send duplicates.

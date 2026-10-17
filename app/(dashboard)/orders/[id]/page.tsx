@@ -2,14 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { randomUUID } from "node:crypto";
-import { requireUser } from "@/auth";
+import { getAdmin } from "@/auth";
 import { safeQuery } from "@/lib/db";
 import { DbNotice } from "@/components/DataTable";
 import { AttachmentTable, Card, Notice, UPLOAD_MESSAGES, UploadForm } from "@/components/Attachments";
 import { ATTACHMENT_COLUMNS, ORDER_DOCUMENT_TYPES, type AttachmentRow } from "@/lib/files";
 import { ORDER_STAGES } from "@/lib/orders";
 import { formatMoney } from "@/lib/quote";
-import { updateMilestone } from "./actions";
+import { issuePo, updateMilestone } from "./actions";
 
 export const metadata: Metadata = { title: "Order" };
 
@@ -28,6 +28,8 @@ type OrderRow = {
   buyer_email: string | null;
   supplier: string | null;
   supplier_email: string | null;
+  supplier_quote_id: string | null;
+  po_sent_at: Date | null;
 };
 
 type ActivityRow = { note: string; created_by: string | null; created_at: Date };
@@ -37,6 +39,15 @@ const MILESTONE_MESSAGES: Record<string, string> = {
   date: "The delivery time must be a valid date and time that is not in the future.",
   save_failed: "The milestone could not be saved. Please try again.",
 };
+
+const PO_MESSAGES: Record<string, [string, "success" | "error"]> = {
+  sent: ["Purchase order emailed to the supplier and the order set to PO Issued.", "success"],
+  already_sent: ["The purchase order was already sent; nothing was sent again.", "success"],
+  in_progress: ["The purchase order is being sent right now; refresh in a minute.", "success"],
+  failed: ["The purchase order could not be sent. The order stays at Deposit Received; see the activity and try again.", "error"],
+  forbidden: ["Only administrators can issue purchase orders.", "error"],
+};
+
 
 function utc(value: Date) {
   return value.toISOString().slice(0, 16).replace("T", " ") + " UTC";
@@ -58,14 +69,14 @@ export default async function OrderPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  await requireUser();
+  const admin = await getAdmin();
   const { id } = await params;
   const sp = await searchParams;
   if (!/^\d{1,18}$/.test(id)) notFound();
 
   const { rows, error } = await safeQuery<OrderRow>(
     "SELECT o.id, o.reference, o.inquiry_id, i.reference AS inquiry_reference, o.shipment_stage, o.value_usd, o.eta, " +
-      "o.delivered_at, o.created_at, o.updated_at, b.company_name AS buyer, b.email AS buyer_email, " +
+      "o.delivered_at, o.created_at, o.updated_at, o.supplier_quote_id, o.po_sent_at, b.company_name AS buyer, b.email AS buyer_email, " +
       "s.company_name AS supplier, s.email AS supplier_email " +
       "FROM orders o LEFT JOIN inquiries i ON i.id = o.inquiry_id LEFT JOIN buyers b ON b.id = o.buyer_id " +
       "LEFT JOIN suppliers s ON s.id = o.supplier_id WHERE o.id = $1",
@@ -191,6 +202,27 @@ export default async function OrderPage({
           </form>
         </Card>
       </div>
+
+      {order.supplier_quote_id ? (
+        <Card title="Purchase order" id="po">
+          {typeof sp.po === "string" && PO_MESSAGES[sp.po] ? <Notice tone={PO_MESSAGES[sp.po][1]}>{PO_MESSAGES[sp.po][0]}</Notice> : null}
+          <p className="text-sm text-stone-700">
+            {order.po_sent_at
+              ? `Purchase order emailed to ${order.supplier_email ?? "the supplier"} on ${utc(order.po_sent_at)} at the supplier's base price.`
+              : order.shipment_stage === "Deposit Received"
+                ? "Deposit received from the buyer; the purchase order has not been sent to the supplier yet."
+                : "No purchase order was sent from the CRM for this order."}
+          </p>
+          {!order.po_sent_at && order.shipment_stage === "Deposit Received" && admin ? (
+            <form action={issuePo}>
+              <input type="hidden" name="order_id" value={order.id} />
+              <button type="submit" className="rounded-md bg-nile-900 px-4 py-2 text-sm font-medium text-white hover:bg-nile-700">
+                Send purchase order to the supplier
+              </button>
+            </form>
+          ) : null}
+        </Card>
+      ) : null}
 
       <Card title="Document vault" id="documents">
         {attachments.error ? <DbNotice error={attachments.error} /> : null}

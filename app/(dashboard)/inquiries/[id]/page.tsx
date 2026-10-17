@@ -2,15 +2,16 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { randomUUID } from "node:crypto";
-import { requireUser } from "@/auth";
+import { getAdmin, requireUser } from "@/auth";
 import { safeQuery } from "@/lib/db";
 import { DbNotice } from "@/components/DataTable";
 import { AttachmentTable, Card, Notice, UPLOAD_MESSAGES, UploadForm } from "@/components/Attachments";
 import { QuoteForm } from "@/components/QuoteForm";
+import { SupplierLinkForm } from "@/components/SupplierLinkForm";
 import { ATTACHMENT_COLUMNS, INQUIRY_DOCUMENT_TYPES, type AttachmentRow } from "@/lib/files";
 import { detail, parseInquiryDetails } from "@/lib/inquiry-details";
 import { formatMoney } from "@/lib/quote";
-import { saveQuote } from "./actions";
+import { createSupplierQuoteLink, retryProforma, saveQuote } from "./actions";
 
 export const metadata: Metadata = { title: "Inquiry" };
 
@@ -68,6 +69,54 @@ type QuoteRow = {
   created_at: Date;
   attachment_id: string | null;
 };
+
+type LinkRow = {
+  id: string;
+  supplier: string;
+  expires_at: Date;
+  used_at: Date | null;
+  revoked_at: Date | null;
+  created_by: string | null;
+  created_at: Date;
+};
+
+type SupplierQuoteRow = {
+  id: string;
+  supplier: string;
+  base_price: string;
+  freight: string;
+  markup_amount: string;
+  total: string;
+  lead_time: string;
+  valid_until: string;
+  pi_reference: string | null;
+  pi_attachment_id: string | null;
+  pi_sent_at: Date | null;
+  approved_at: Date | null;
+  created_at: Date;
+  order_id: string | null;
+  order_reference: string | null;
+  shipment_stage: string | null;
+  pi_status: string | null;
+  pi_error: string | null;
+  pi_recipient: string | null;
+};
+
+const PI_MESSAGES: Record<string, [string, "success" | "error"]> = {
+  sent: ["Proforma invoice emailed to the buyer and the inquiry marked Quoted.", "success"],
+  already_sent: ["The proforma invoice was already sent; nothing was sent again.", "success"],
+  in_progress: ["The proforma invoice is being sent right now; refresh in a minute.", "success"],
+  failed: ["The proforma invoice could not be sent. The status was not changed; see the activity note and try again.", "error"],
+  forbidden: ["Only administrators can send the proforma invoice.", "error"],
+};
+
+function linkState(l: LinkRow) {
+  if (l.used_at) return `used ${utc(l.used_at)}`;
+  if (l.revoked_at) return "revoked";
+  if (l.expires_at.getTime() <= Date.now()) return "expired";
+  return `open until ${utc(l.expires_at)}`;
+}
+
 
 function utc(value: Date) {
   return value.toISOString().slice(0, 16).replace("T", " ") + " UTC";
@@ -128,6 +177,31 @@ export default async function InquiryPage({
       [id],
     ),
   ]);
+
+  const [admin, sqLinks, sqQuote, sqSuppliers] = await Promise.all([
+    getAdmin(),
+    safeQuery<LinkRow>(
+      "SELECT l.id, s.company_name AS supplier, l.expires_at, l.used_at, l.revoked_at, l.created_by, l.created_at " +
+        "FROM supplier_quote_links l JOIN suppliers s ON s.id = l.supplier_id WHERE l.inquiry_id = $1 ORDER BY l.created_at DESC LIMIT 20",
+      [id],
+    ),
+    safeQuery<SupplierQuoteRow>(
+      "SELECT sq.id, s.company_name AS supplier, sq.base_price, sq.freight, sq.markup_amount, sq.total, sq.lead_time, " +
+        "sq.valid_until::text AS valid_until, sq.pi_reference, sq.pi_attachment_id, sq.pi_sent_at, sq.approved_at, sq.created_at, " +
+        "o.id AS order_id, o.reference AS order_reference, o.shipment_stage, d.status AS pi_status, d.error AS pi_error, d.recipient AS pi_recipient " +
+        "FROM supplier_quotes sq JOIN suppliers s ON s.id = sq.supplier_id LEFT JOIN orders o ON o.supplier_quote_id = sq.id " +
+        "LEFT JOIN email_dispatches d ON d.kind = 'quote_pi' AND d.entity_type = 'inquiry' AND d.entity_id = sq.inquiry_id AND d.period = 'sq:' || sq.id " +
+        "WHERE sq.inquiry_id = $1",
+      [id],
+    ),
+    safeQuery<{ id: string; company_name: string; email: string | null }>(
+      "SELECT id, company_name, email FROM suppliers WHERE status <> 'paused' ORDER BY company_name LIMIT 500",
+      [],
+    ),
+  ]);
+  const supplierQuote = sqQuote.rows[0];
+  const piNotice = typeof sp.pi === "string" ? sp.pi : "";
+
 
   const parsed = parseInquiryDetails(inquiry.details);
   const shown = parsed.fields.filter(([k]) => !["Company", "Contact", ...FILE_LABELS].includes(k));
@@ -246,6 +320,92 @@ export default async function InquiryPage({
             and active Egyptian suppliers in the AVL match its category exactly.
           </p>
         )}
+      </Card>
+
+      <Card title="Supplier quote link & proforma" id="supplier-quote">
+        {piNotice && PI_MESSAGES[piNotice] ? <Notice tone={PI_MESSAGES[piNotice][1]}>{PI_MESSAGES[piNotice][0]}</Notice> : null}
+        {sqQuote.error ? (
+          <DbNotice error={sqQuote.error} />
+        ) : supplierQuote ? (
+          <dl className="grid gap-3 sm:grid-cols-3">
+            <Field label="Supplier" value={supplierQuote.supplier} />
+            <Field label="Supplier base price (USD)" value={formatMoney(Number(supplierQuote.base_price))} />
+            <Field
+              label="Freight 10% · markup 15%"
+              value={`${formatMoney(Number(supplierQuote.freight))} · ${formatMoney(Number(supplierQuote.markup_amount))}`}
+            />
+            <Field label="Buyer total (USD)" value={formatMoney(Number(supplierQuote.total))} />
+            <Field label="Lead time" value={supplierQuote.lead_time} />
+            <Field label="Valid until" value={supplierQuote.valid_until} />
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-stone-500">Proforma invoice</dt>
+              <dd className="mt-0.5 text-sm text-stone-800">
+                {supplierQuote.pi_sent_at
+                  ? `${supplierQuote.pi_reference} emailed ${utc(supplierQuote.pi_sent_at)}${supplierQuote.pi_recipient ? ` to ${supplierQuote.pi_recipient}` : ""}`
+                  : supplierQuote.pi_status === "failed"
+                    ? `Not sent: ${supplierQuote.pi_error ?? "error"}`
+                    : supplierQuote.pi_status === "pending"
+                      ? "Sending…"
+                      : "Not sent yet"}
+                {supplierQuote.pi_attachment_id ? (
+                  <a href={`/api/attachments/${supplierQuote.pi_attachment_id}`} className="block text-nile-700 hover:underline">
+                    Download PDF
+                  </a>
+                ) : null}
+              </dd>
+            </div>
+            <Field label="Buyer approval" value={supplierQuote.approved_at ? `Approved ${utc(supplierQuote.approved_at)}` : "Waiting"} />
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-stone-500">Order</dt>
+              <dd className="mt-0.5 text-sm">
+                {supplierQuote.order_id ? (
+                  <Link href={`/orders/${supplierQuote.order_id}`} className="text-nile-700 hover:underline">
+                    {supplierQuote.order_reference ?? `#${supplierQuote.order_id}`} · {supplierQuote.shipment_stage}
+                  </Link>
+                ) : (
+                  "—"
+                )}
+              </dd>
+            </div>
+            {!supplierQuote.pi_sent_at && admin ? (
+              <form action={retryProforma} className="sm:col-span-3">
+                <input type="hidden" name="inquiry_id" value={inquiry.id} />
+                <button type="submit" className="rounded-md bg-nile-900 px-4 py-2 text-sm font-medium text-white hover:bg-nile-700">
+                  Send proforma invoice to the buyer
+                </button>
+              </form>
+            ) : null}
+          </dl>
+        ) : (
+          <p className="text-sm text-stone-500">
+            No supplier price yet. Create a single-use link below; the supplier enters Base Price, Lead Time and Validity, and the
+            proforma invoice (freight 10%, markup 15%) is emailed to the buyer automatically.
+          </p>
+        )}
+
+        {sqLinks.rows.length ? (
+          <ul className="divide-y divide-stone-100 text-sm">
+            {sqLinks.rows.map((l) => (
+              <li key={l.id} className="py-1.5 text-stone-700">
+                {l.supplier} · {linkState(l)} · created {utc(l.created_at)} by {l.created_by ?? "—"}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+
+        {!supplierQuote && !sqQuote.error && ["new", "awaiting_supplier_pricing", "quoting"].includes(inquiry.status) ? (
+          admin ? (
+            sqSuppliers.rows.length ? (
+              <div className="border-t border-stone-200 pt-4">
+                <SupplierLinkForm action={createSupplierQuoteLink} inquiryId={inquiry.id} suppliers={sqSuppliers.rows} />
+              </div>
+            ) : (
+              <p className="text-sm text-stone-500">Add a supplier first to send a quote link.</p>
+            )
+          ) : (
+            <p className="text-sm text-stone-500">Only administrators can create supplier quote links.</p>
+          )
+        ) : null}
       </Card>
 
       <Card title="Quotes" id="quote">

@@ -3,9 +3,19 @@ import { query } from "@/lib/db";
 
 export const OPS_EMAIL = "contact@nilesupplies.com";
 export const DEFAULT_FROM = "Nile Supplies <onboarding@resend.dev>";
+// Sender for buyer and supplier documents (proforma invoices, purchase orders). nilesupplies.com
+// must be verified in Resend; RESEND_FROM_EMAIL overrides it.
+export const BUSINESS_FROM = "Nile Supplies <contact@nilesupplies.com>";
 
-export type DispatchKind = "weekly_qc" | "post_delivery" | "supplier_rfq";
+export type DispatchKind = "weekly_qc" | "post_delivery" | "supplier_rfq" | "supplier_quote_link" | "quote_pi" | "supplier_po";
 export type SendResult = { id: string | null; error: string | null };
+export type EmailAttachment = { filename: string; content: Buffer };
+export type EmailOptions = {
+  from?: string;
+  attachments?: EmailAttachment[];
+  // A call-to-action link shown as a button (HTML) and as a plain line (text).
+  button?: { label: string; url: string };
+};
 type Block = string | string[];
 
 // Env values pasted into Vercel often carry a trailing newline, spaces or quotes.
@@ -17,17 +27,30 @@ export function emailConfigured() {
   return cleanEnv(process.env.RESEND_API_KEY).length > 0;
 }
 
+export function businessFrom() {
+  return cleanEnv(process.env.RESEND_FROM_EMAIL) || BUSINESS_FROM;
+}
+
 const HTML_ENTITIES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
 export function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => HTML_ENTITIES[c]);
 }
 
-export async function sendEmail(to: string, subject: string, heading: string, blocks: Block[]): Promise<SendResult> {
+export async function sendEmail(
+  to: string,
+  subject: string,
+  heading: string,
+  blocks: Block[],
+  options: EmailOptions = {},
+): Promise<SendResult> {
   const key = cleanEnv(process.env.RESEND_API_KEY);
   if (!key) return { id: null, error: "RESEND_API_KEY is not set" };
-  const from = cleanEnv(process.env.RESEND_FROM_EMAIL) || DEFAULT_FROM;
+  const from = options.from || cleanEnv(process.env.RESEND_FROM_EMAIL) || DEFAULT_FROM;
   const footer = `Nile Supplies · ${OPS_EMAIL}`;
+  const button = options.button
+    ? `<p style="margin:20px 0"><a href="${escapeHtml(options.button.url)}" style="display:inline-block;background:#143d24;color:#ffffff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:bold">${escapeHtml(options.button.label)}</a></p>`
+    : "";
   const html = `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;color:#1f2a1f">
 <h2 style="font-family:Georgia,serif;color:#143d24">${escapeHtml(heading)}</h2>
 ${blocks
@@ -37,16 +60,30 @@ ${blocks
       : `<p style="white-space:pre-wrap">${escapeHtml(b)}</p>`,
   )
   .join("\n")}
+${button}
 <p style="color:#6b6b6b;font-size:12px">${escapeHtml(footer)}</p>
 </div>`;
-  const text = [heading, ...blocks.map((b) => (Array.isArray(b) ? b.map((item) => `- ${item}`).join("\n") : b)), footer].join("\n\n");
+  const text = [
+    heading,
+    ...blocks.map((b) => (Array.isArray(b) ? b.map((item) => `- ${item}`).join("\n") : b)),
+    ...(options.button ? [`${options.button.label}: ${options.button.url}`] : []),
+    footer,
+  ].join("\n\n");
   try {
-    const { data, error } = await new Resend(key).emails.send({ from, to, replyTo: OPS_EMAIL, subject, html, text });
-    if (error) return { id: null, error: `${error.name} ${error.message}` };
+    const { data, error } = await new Resend(key).emails.send({
+      from,
+      to,
+      replyTo: OPS_EMAIL,
+      subject,
+      html,
+      text,
+      ...(options.attachments?.length ? { attachments: options.attachments } : {}),
+    });
+    if (error) return { id: null, error: `${error.name} ${error.message}`.slice(0, 300) };
     if (!data?.id) return { id: null, error: "Resend returned no message id" };
     return { id: data.id, error: null };
   } catch (err) {
-    return { id: null, error: err instanceof Error ? err.message : String(err) };
+    return { id: null, error: (err instanceof Error ? err.message : String(err)).slice(0, 300) };
   }
 }
 
@@ -76,4 +113,13 @@ export async function finishDispatch(id: string, result: SendResult) {
     result.id,
     result.error,
   ]);
+}
+
+// The latest state of one dispatch slot, for retries and status displays.
+export async function dispatchStatus(kind: DispatchKind, entityType: "inquiry" | "order", entityId: string, period: string) {
+  const rows = await query<{ status: string; error: string | null; attempts: number; updated_at: Date }>(
+    "SELECT status, error, attempts, updated_at FROM email_dispatches WHERE kind = $1 AND entity_type = $2 AND entity_id = $3 AND period = $4",
+    [kind, entityType, entityId, period],
+  );
+  return rows[0] ?? null;
 }

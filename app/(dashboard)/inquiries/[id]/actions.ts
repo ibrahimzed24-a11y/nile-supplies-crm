@@ -2,12 +2,16 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { requireUser } from "@/auth";
+import { getAdmin, requireUser } from "@/auth";
 import { query } from "@/lib/db";
 import { PROFORMA_DOCUMENT_TYPE, hasBlobStorage, removeBlob, uploadToBlob } from "@/lib/files";
 import { parseInquiryDetails, detail } from "@/lib/inquiry-details";
 import { buildProformaPdf } from "@/lib/proforma";
 import { calculateQuote, parseAmount, type QuoteLineInput } from "@/lib/quote";
+import type { SupplierLinkState } from "@/components/SupplierLinkForm";
+import { businessFrom, claimDispatch, finishDispatch, sendEmail } from "@/lib/email";
+import { SUPPLIER_QUOTABLE, issueProforma } from "@/lib/supplier-quote";
+import { newToken, supplierQuoteUrl } from "@/lib/tokens";
 
 const QUOTABLE = ["new", "awaiting_supplier_pricing", "quoting", "quoted"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -178,4 +182,105 @@ export async function saveQuote(formData: FormData) {
   revalidatePath(back);
   revalidatePath("/inquiries");
   redirect(`${back}?quoted=1#quote`);
+}
+
+// ---- Supplier quote link -> proforma invoice (admin only) ----
+
+const LINK_ERROR: SupplierLinkState = { error: null, url: null, emailed: null };
+
+// Issues a single-use, expiring supplier quote link for this inquiry. Earlier unused links for the
+// same supplier are revoked so only one link is live, and only its hash is stored.
+export async function createSupplierQuoteLink(_prev: SupplierLinkState, formData: FormData): Promise<SupplierLinkState> {
+  const admin = await getAdmin();
+  if (!admin) return { ...LINK_ERROR, error: "Only administrators can create supplier quote links." };
+  const inquiryId = text(formData, "inquiry_id", 20);
+  const supplierId = text(formData, "supplier_id", 20);
+  const days = Number(text(formData, "expires_days", 3));
+  if (!/^\d{1,18}$/.test(inquiryId) || !/^\d{1,18}$/.test(supplierId)) return { ...LINK_ERROR, error: "Choose a supplier." };
+  if (!Number.isInteger(days) || days < 1 || days > 30) return { ...LINK_ERROR, error: "The link must expire in 1 to 30 days." };
+  const sendLink = formData.get("send_email") === "yes";
+
+  const { token, hash } = newToken();
+  let created: { id: string; reference: string | null; category: string | null; supplier: string; supplier_email: string | null; contact: string | null; expires_at: Date }[];
+  try {
+    created = await query<(typeof created)[number]>(
+      `WITH ok AS (
+         SELECT i.id, i.reference, i.category, s.id AS supplier_id, s.company_name, s.email, s.contact_name
+         FROM inquiries i, suppliers s
+         WHERE i.id = $1 AND s.id = $2 AND i.status = ANY($5::text[])
+           AND NOT EXISTS (SELECT 1 FROM supplier_quotes sq WHERE sq.inquiry_id = i.id)
+       ), revoked AS (
+         UPDATE supplier_quote_links SET revoked_at = now()
+         WHERE inquiry_id = $1 AND supplier_id = $2 AND used_at IS NULL AND revoked_at IS NULL AND EXISTS (SELECT 1 FROM ok)
+       ), link AS (
+         INSERT INTO supplier_quote_links (inquiry_id, supplier_id, token_hash, expires_at, created_by)
+         SELECT id, supplier_id, $3, now() + make_interval(days => $4::int), $6 FROM ok
+         RETURNING id, expires_at
+       ), act AS (
+         INSERT INTO activities (entity_type, entity_id, note, created_by)
+         SELECT 'inquiry', ok.id, 'Supplier quote link created for ' || ok.company_name || ', expires ' || to_char(link.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') || ' UTC.', $6
+         FROM ok, link
+       )
+       SELECT link.id, ok.reference, ok.category, ok.company_name AS supplier, ok.email AS supplier_email, ok.contact_name AS contact, link.expires_at
+       FROM ok, link`,
+      [inquiryId, supplierId, hash, days, SUPPLIER_QUOTABLE, admin.email],
+    );
+  } catch (err) {
+    console.error("supplier-quote: link failed", err instanceof Error ? err.message : String(err));
+    return { ...LINK_ERROR, error: "The link could not be created. Please try again." };
+  }
+  const link = created[0];
+  if (!link) return { ...LINK_ERROR, error: "This inquiry is no longer open for supplier pricing, or the supplier was not found." };
+
+  const url = supplierQuoteUrl(token);
+  let emailed: string | null = null;
+  let emailError: string | null = null;
+  if (sendLink) {
+    const to = (link.supplier_email ?? "").trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) {
+      emailError = "The supplier has no valid email; copy the link below and send it yourself.";
+    } else {
+      const claim = await claimDispatch("supplier_quote_link", "inquiry", inquiryId, `link:${link.id}`, to);
+      if (claim) {
+        const reference = link.reference ?? `INQ-${inquiryId}`;
+        const result = await sendEmail(
+          to,
+          `Request for quotation ${reference} - Nile Supplies`,
+          `Request for quotation ${reference}`,
+          [
+            `Dear ${link.contact || link.supplier},`,
+            `Nile Supplies would like your best price for ${link.category ?? "the items"} in request ${reference}.`,
+            "Open the secure link below to see the items and submit your Base Price (USD, total), Lead Time and Validity. The link can be used once.",
+            `The link expires on ${new Date(link.expires_at).toISOString().slice(0, 10)}.`,
+          ],
+          { from: businessFrom(), button: { label: "Submit your quotation", url } },
+        );
+        await finishDispatch(claim, result);
+        if (result.error) emailError = `The email could not be sent (${result.error}); copy the link below and send it yourself.`;
+        else emailed = to;
+        await query("INSERT INTO activities (entity_type, entity_id, note, created_by) VALUES ('inquiry', $1, $2, $3)", [
+          inquiryId,
+          result.error ? `Supplier quote link email to ${to} failed: ${result.error}` : `Supplier quote link emailed to ${to}.`,
+          admin.email,
+        ]);
+      }
+    }
+  }
+  revalidatePath(`/inquiries/${inquiryId}`);
+  return { error: emailError, url, emailed };
+}
+
+// Re-runs the proforma step for a supplier quote whose PI email failed. Safe to press twice: the
+// email slot is claimed first and a sent PI is never sent again.
+export async function retryProforma(formData: FormData) {
+  const admin = await getAdmin();
+  const inquiryId = text(formData, "inquiry_id", 20);
+  if (!/^\d{1,18}$/.test(inquiryId)) redirect("/inquiries");
+  const back = `/inquiries/${inquiryId}`;
+  if (!admin) redirect(`${back}?pi=forbidden#supplier-quote`);
+  const rows = await query<{ id: string }>("SELECT id FROM supplier_quotes WHERE inquiry_id = $1", [inquiryId]);
+  if (!rows[0]) redirect(`${back}?pi=failed#supplier-quote`);
+  const step = await issueProforma(rows[0].id, admin.email);
+  revalidatePath(back);
+  redirect(`${back}?pi=${step.result}#supplier-quote`);
 }

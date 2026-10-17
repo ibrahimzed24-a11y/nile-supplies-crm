@@ -2,9 +2,10 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { requireUser } from "@/auth";
+import { getAdmin, requireUser } from "@/auth";
 import { query } from "@/lib/db";
 import { ORDER_STAGES } from "@/lib/orders";
+import { issuePurchaseOrder } from "@/lib/supplier-quote";
 
 // SOP-04: moves an order through its logistics milestones and logs each change.
 export async function updateMilestone(formData: FormData) {
@@ -59,3 +60,18 @@ export async function updateMilestone(formData: FormData) {
   revalidatePath("/orders");
   redirect(`${back}?milestone=1`);
 }
+
+// Re-sends the purchase order for an order created from an approved supplier quote when the PO
+// email failed. The email slot is claimed first, so a PO that went out is never sent twice.
+export async function issuePo(formData: FormData) {
+  const admin = await getAdmin();
+  const orderId = String(formData.get("order_id") ?? "").trim();
+  if (!/^\d{1,18}$/.test(orderId)) redirect("/orders");
+  const back = `/orders/${orderId}`;
+  if (!admin) redirect(`${back}?po=forbidden#po`);
+  const step = await issuePurchaseOrder(orderId, admin.email);
+  revalidatePath(back);
+  revalidatePath("/orders");
+  redirect(`${back}?po=${step.result}#po`);
+}
+

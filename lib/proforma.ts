@@ -24,7 +24,7 @@ const PAGE_H = 841.89;
 const MARGIN = 48;
 
 // The standard PDF fonts only cover Latin-1; other characters are replaced so the PDF always renders.
-function latin(text: string) {
+export function latin(text: string) {
   return text
     .replace(/[‘’]/g, "'")
     .replace(/[“”]/g, '"')
@@ -32,14 +32,14 @@ function latin(text: string) {
     .replace(/[^\x20-\x7e\xa0-\xff]/g, "?");
 }
 
-function fit(text: string, font: PDFFont, size: number, width: number) {
+export function fit(text: string, font: PDFFont, size: number, width: number) {
   let t = latin(text);
   if (font.widthOfTextAtSize(t, size) <= width) return t;
   while (t.length > 1 && font.widthOfTextAtSize(t + "...", size) > width) t = t.slice(0, -1);
   return t + "...";
 }
 
-function wrap(text: string, font: PDFFont, size: number, width: number): string[] {
+export function wrap(text: string, font: PDFFont, size: number, width: number): string[] {
   const out: string[] = [];
   for (const paragraph of latin(text).split("\n")) {
     let line = "";
