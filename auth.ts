@@ -61,3 +61,11 @@ export async function requireUser() {
   if (!email || !isAllowedEmail(email)) redirect("/login");
   return { email, name: session?.user?.name ?? null };
 }
+
+// For API routes: returns null instead of redirecting, so the route can answer 401.
+export async function getUser() {
+  const session = await auth();
+  const email = session?.user?.email;
+  if (!email || !isAllowedEmail(email)) return null;
+  return { email, name: session?.user?.name ?? null };
+}

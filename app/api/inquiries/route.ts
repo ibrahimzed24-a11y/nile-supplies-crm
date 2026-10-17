@@ -1,0 +1,177 @@
+import { NextResponse } from "next/server";
+import { getUser } from "@/auth";
+import { query } from "@/lib/db";
+import { normalizeEmail } from "@/lib/access";
+import {
+  MAX_UPLOAD_BYTES,
+  checkFile,
+  cleanFilename,
+  hasBlobStorage,
+  isUploadedFile,
+  removeBlob,
+  uploadToBlob,
+} from "@/lib/files";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+const STATUSES = ["new", "quoting", "quoted", "won", "lost", "closed"];
+const MAX_FILES = 5;
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const KEY = /^[A-Za-z0-9_\-:.]{8,128}$/;
+
+type InquiryOut = { id: string; reference: string; status: string; sla_deadline: Date; created_at: Date };
+
+const s = (value: unknown, max: number) => (typeof value === "string" ? value.trim().slice(0, max) : "");
+
+// GET /api/inquiries?status=new&limit=50 — signed-in staff only.
+export async function GET(request: Request) {
+  const user = await getUser();
+  if (!user) return NextResponse.json({ ok: false, error: "Sign in required." }, { status: 401 });
+
+  const url = new URL(request.url);
+  const status = url.searchParams.get("status") ?? "";
+  if (status && !STATUSES.includes(status)) {
+    return NextResponse.json({ ok: false, error: `status must be one of ${STATUSES.join(", ")}.` }, { status: 400 });
+  }
+  const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit")) || 50));
+
+  const rows = await query(
+    "SELECT i.id, i.reference, b.company_name AS buyer, i.category, i.status, i.sla_deadline, i.created_at, " +
+      "(SELECT count(*)::int FROM attachments a WHERE a.entity_type = 'inquiry' AND a.entity_id = i.id) AS attachments " +
+      "FROM inquiries i LEFT JOIN buyers b ON b.id = i.buyer_id " +
+      "WHERE ($1 = '' OR i.status = $1) ORDER BY i.created_at DESC LIMIT $2",
+    [status, limit],
+  );
+  return NextResponse.json({ ok: true, inquiries: rows });
+}
+
+// POST /api/inquiries — creates an inquiry (SOP-01 step 1) for signed-in staff, e.g. one received by
+// phone or WhatsApp. Requires an Idempotency-Key header; repeating a request returns the first inquiry.
+// Accepts JSON, or multipart form data with up to 5 "attachments" files (4 MB in total).
+export async function POST(request: Request) {
+  const user = await getUser();
+  if (!user) return NextResponse.json({ ok: false, error: "Sign in required." }, { status: 401 });
+
+  const origin = request.headers.get("origin");
+  if (origin && origin !== new URL(request.url).origin) {
+    return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403 });
+  }
+
+  const key = request.headers.get("idempotency-key") ?? "";
+  if (!KEY.test(key)) {
+    return NextResponse.json({ ok: false, error: "An Idempotency-Key header (8-128 characters) is required." }, { status: 400 });
+  }
+
+  const repeat = await query<InquiryOut>(
+    "SELECT id, reference, status, sla_deadline, created_at FROM inquiries WHERE idempotency_key = $1",
+    [key],
+  );
+  if (repeat.length) return NextResponse.json({ ok: true, replayed: true, inquiry: repeat[0] }, { status: 200 });
+
+  let fields: Record<string, unknown> = {};
+  let files: File[] = [];
+  const type = request.headers.get("content-type") ?? "";
+  try {
+    if (type.includes("multipart/form-data")) {
+      const form = await request.formData();
+      for (const [k, v] of form.entries()) if (typeof v === "string") fields[k] = v;
+      files = form.getAll("attachments").filter(isUploadedFile).filter((f) => f.size > 0);
+    } else {
+      const body = await request.json();
+      if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("not an object");
+      fields = body as Record<string, unknown>;
+    }
+  } catch {
+    return NextResponse.json({ ok: false, error: "Send JSON or multipart form data." }, { status: 400 });
+  }
+
+  const company = s(fields.buyer_company, 200);
+  const contact = s(fields.buyer_contact, 200);
+  const email = normalizeEmail(s(fields.buyer_email, 254));
+  const category = s(fields.category, 100);
+  const details = s(fields.details, 10_000);
+  const errors: string[] = [];
+  if (!company) errors.push("buyer_company is required.");
+  if (email && !EMAIL.test(email)) errors.push("buyer_email is not a valid email address.");
+  if (!details) errors.push("details is required.");
+  if (files.length > MAX_FILES) errors.push(`At most ${MAX_FILES} attachments.`);
+  if (files.reduce((sum, f) => sum + f.size, 0) > MAX_UPLOAD_BYTES) errors.push("Attachments must total 4 MB or less.");
+  for (const f of files) {
+    const problem = checkFile(f);
+    if (problem) errors.push(`${cleanFilename(f.name)}: ${problem}.`);
+  }
+  if (files.length && !hasBlobStorage()) errors.push("File storage is not configured.");
+  if (errors.length) return NextResponse.json({ ok: false, errors }, { status: 400 });
+
+  // Same buyer matching as the website feed: by email first, otherwise a new buyer row.
+  let buyerId: string | null = null;
+  if (email) {
+    const found = await query<{ id: string }>("SELECT id FROM buyers WHERE lower(email) = $1 ORDER BY id LIMIT 1", [email]);
+    buyerId = found[0]?.id ?? null;
+  }
+  if (!buyerId) {
+    const created = await query<{ id: string }>(
+      "INSERT INTO buyers (company_name, contact_name, email, notes) VALUES ($1, $2, $3, $4) RETURNING id",
+      [company, contact || null, email || null, `Created from a CRM API inquiry by ${user.email}.`],
+    );
+    buyerId = created[0].id;
+  }
+
+  const inserted = await query<InquiryOut>(
+    `INSERT INTO inquiries (id, reference, buyer_id, category, details, idempotency_key)
+     SELECT n.id, 'CRM-' || lpad(n.id::text, 5, '0'), $1, $2, $3, $4
+     FROM (SELECT nextval(pg_get_serial_sequence('inquiries', 'id')) AS id) n
+     ON CONFLICT (idempotency_key) DO NOTHING
+     RETURNING id, reference, status, sla_deadline, created_at`,
+    [buyerId, category || null, details, key],
+  );
+  if (!inserted.length) {
+    // A parallel request with the same key created it first.
+    const first = await query<InquiryOut>(
+      "SELECT id, reference, status, sla_deadline, created_at FROM inquiries WHERE idempotency_key = $1",
+      [key],
+    );
+    return NextResponse.json({ ok: true, replayed: true, inquiry: first[0] }, { status: 200 });
+  }
+  const inquiry = inserted[0];
+
+  const stored: { id: string; filename: string }[] = [];
+  const failed: string[] = [];
+  for (const [i, f] of files.entries()) {
+    const filename = cleanFilename(f.name);
+    let blobUrl = "";
+    try {
+      const blob = await uploadToBlob("inquiry", inquiry.id, filename, Buffer.from(await f.arrayBuffer()), f.type || "application/octet-stream");
+      blobUrl = blob.url;
+      const rows = await query<{ id: string }>(
+        "INSERT INTO attachments (entity_type, entity_id, document_type, original_filename, content_type, size_bytes, " +
+          "blob_url, blob_pathname, idempotency_key, uploaded_by) VALUES ('inquiry', $1, 'Buyer Document', $2, $3, $4, $5, $6, $7, $8) " +
+          "ON CONFLICT (idempotency_key) DO NOTHING RETURNING id",
+        [inquiry.id, filename, f.type || "application/octet-stream", f.size, blob.url, blob.pathname, `${key}:file:${i}`, user.email],
+      );
+      if (rows.length) stored.push({ id: rows[0].id, filename });
+    } catch (err) {
+      if (blobUrl) await removeBlob(blobUrl);
+      console.error("inquiries api: attachment failed", err instanceof Error ? err.message : String(err));
+      failed.push(filename);
+    }
+  }
+
+  await query("INSERT INTO activities (entity_type, entity_id, note, created_by) VALUES ('inquiry', $1, $2, $3)", [
+    inquiry.id,
+    `Inquiry ${inquiry.reference} created via API${stored.length ? ` with ${stored.length} file(s)` : ""}.`,
+    user.email,
+  ]);
+
+  return NextResponse.json(
+    {
+      ok: true,
+      inquiry,
+      attachments: stored.map((a) => ({ ...a, download: `/api/attachments/${a.id}` })),
+      ...(failed.length ? { failed_attachments: failed } : {}),
+    },
+    { status: 201 },
+  );
+}

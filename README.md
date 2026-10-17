@@ -6,6 +6,7 @@ Internal CRM and admin dashboard for Nile Supplies, served at **crm.nilesupplies
 - Tailwind CSS v4
 - Auth.js (next-auth v5) with credentials, JWT sessions
 - Vercel Postgres (Neon), connected through **POSTGRES_URL**
+- Vercel Blob for stored files, Resend for automated emails, pdf-lib for proforma invoices
 
 ## Access rules
 
@@ -20,12 +21,39 @@ Internal CRM and admin dashboard for Nile Supplies, served at **crm.nilesupplies
 | --- | --- |
 | POSTGRES_URL | Injected by Vercel when the Postgres database is linked (Storage tab) |
 | AUTH_SECRET | Set in Vercel project settings; generate with **npx auth secret** |
+| BLOB_READ_WRITE_TOKEN | Injected by Vercel when the Blob store is connected (Storage tab) |
+| RESEND_API_KEY | Resend dashboard > API Keys; set in Vercel project settings |
+| RESEND_FROM_EMAIL | Optional sender once the domain is verified in Resend |
+| CRON_SECRET | Long random value; Vercel Cron sends it as a Bearer token |
 
 Never commit real values. See **.env.example**.
 
 ## Database
 
 Run **db/schema.sql** once against the linked database (Vercel Storage > the database > Open in Neon > SQL Editor). It creates crm_users, suppliers, buyers, inquiries, orders and activities, and is safe to re-run.
+
+Then run the migrations in **db/migrations** in order. They are additive and safe to re-run:
+
+- **001_admin_invitation_uses.sql** one-time invitation codes
+- **002_sop_integration.sql** attachments, quotes, email_dispatches, orders.delivered_at, inquiries.idempotency_key
+
+## Files
+
+Inquiry files, proforma invoices and order documents (Commercial Invoice, Phytosanitary Certificate, Certificate of Origin, Bill of Lading) are stored in Vercel Blob under a random, unguessable name. The Blob URL is kept in the database and never sent to the browser: downloads go through **/api/attachments/[id]**, which requires a signed-in user and serves the original filename. Uploads are limited to 4 MB per file.
+
+## Automations
+
+| Route | Schedule (UTC) | What it does |
+| --- | --- | --- |
+| /api/cron/weekly-qc | Mondays 08:00 | SOP-03: QC update request to the supplier of every order in PO Issued or In Production, once per order per ISO week |
+| /api/cron/post-delivery | Daily 10:00 | SOP-07: condition check to the buyer 48 hours after delivery, once per order |
+
+Both require **Authorization: Bearer CRON_SECRET** and record every email in **email_dispatches** before sending, so a repeated run never sends a duplicate. Without RESEND_API_KEY they answer 503 and send nothing.
+
+## API
+
+- **GET /api/inquiries** (signed in): latest inquiries, optional **status** and **limit**.
+- **POST /api/inquiries** (signed in): creates an inquiry. Requires an **Idempotency-Key** header; JSON or multipart with **buyer_company**, **buyer_contact**, **buyer_email**, **category**, **details** and up to 5 **attachments**.
 
 ## Adding a staff member
 
@@ -56,7 +84,12 @@ npm run dev
 
 - **app/login** sign-in page (no sign-up)
 - **app/(dashboard)** protected area: overview, inquiries, orders, buyers, suppliers
+- **app/(dashboard)/inquiries/[id]** inquiry detail: buyer, items, SLA, attachments, quote form and proforma invoice
+- **app/(dashboard)/orders/[id]** order detail: logistics milestones and the document vault
+- **app/api/attachments** authenticated upload and download
+- **app/api/inquiries** inquiry API
+- **app/api/cron** weekly QC and post-delivery emails
 - **app/api/auth/[...nextauth]** Auth.js route handlers
-- **auth.ts** Auth.js configuration and the requireUser() guard
-- **lib/db.ts** Postgres client, **lib/access.ts** domain rule
-- **db/schema.sql** initial CRM schema
+- **auth.ts** Auth.js configuration, the requireUser() guard and getUser() for API routes
+- **lib/db.ts** Postgres client, **lib/access.ts** domain rule, **lib/files.ts** Blob storage, **lib/email.ts** Resend, **lib/proforma.ts** PDF
+- **db/schema.sql** initial CRM schema, **db/migrations** later changes
