@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { getUser } from "@/auth";
 import { query } from "@/lib/db";
@@ -11,12 +12,13 @@ import {
   removeBlob,
   uploadToBlob,
 } from "@/lib/files";
+import { dispatchSupplierRfq } from "@/lib/rfq";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const STATUSES = ["new", "quoting", "quoted", "won", "lost", "closed"];
+const STATUSES = ["new", "awaiting_supplier_pricing", "quoting", "quoted", "won", "lost", "closed"];
 const MAX_FILES = 5;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const KEY = /^[A-Za-z0-9_\-:.]{8,128}$/;
@@ -24,6 +26,17 @@ const KEY = /^[A-Za-z0-9_\-:.]{8,128}$/;
 type InquiryOut = { id: string; reference: string; status: string; sla_deadline: Date; created_at: Date };
 
 const s = (value: unknown, max: number) => (typeof value === "string" ? value.trim().slice(0, max) : "");
+
+// The public website posts its contact form here server-to-server with
+// "Authorization: Bearer <CRM_INTAKE_SECRET>". Staff use their session instead.
+function websiteAuthorized(request: Request) {
+  const secret = (process.env.CRM_INTAKE_SECRET ?? "").trim();
+  const header = request.headers.get("authorization") ?? "";
+  if (secret.length < 32 || !header.startsWith("Bearer ")) return false;
+  const given = Buffer.from(header.slice(7).trim());
+  const expected = Buffer.from(secret);
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
 
 // GET /api/inquiries?status=new&limit=50 — signed-in staff only.
 export async function GET(request: Request) {
@@ -48,14 +61,18 @@ export async function GET(request: Request) {
 }
 
 // POST /api/inquiries — creates an inquiry (SOP-01 step 1) for signed-in staff, e.g. one received by
-// phone or WhatsApp. Requires an Idempotency-Key header; repeating a request returns the first inquiry.
-// Accepts JSON, or multipart form data with up to 5 "attachments" files (4 MB in total).
+// phone or WhatsApp, or for the website contact form (bearer secret). Requires an Idempotency-Key
+// header; repeating a request returns the first inquiry. Accepts JSON, or multipart form data with
+// up to 5 "attachments" files (4 MB in total), stored in Vercel Blob. After saving, the matching
+// Egyptian suppliers get an anonymous RFQ (SOP-01 step 2, lib/rfq.ts).
 export async function POST(request: Request) {
   const user = await getUser();
-  if (!user) return NextResponse.json({ ok: false, error: "Sign in required." }, { status: 401 });
+  const website = !user && websiteAuthorized(request);
+  if (!user && !website) return NextResponse.json({ ok: false, error: "Sign in required." }, { status: 401 });
+  const actor = user?.email ?? "website form";
 
   const origin = request.headers.get("origin");
-  if (origin && origin !== new URL(request.url).origin) {
+  if (user && origin && origin !== new URL(request.url).origin) {
     return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403 });
   }
 
@@ -68,7 +85,14 @@ export async function POST(request: Request) {
     "SELECT id, reference, status, sla_deadline, created_at FROM inquiries WHERE idempotency_key = $1",
     [key],
   );
-  if (repeat.length) return NextResponse.json({ ok: true, replayed: true, inquiry: repeat[0] }, { status: 200 });
+  if (repeat.length) {
+    // A repeated request never creates a second inquiry; it only retries an RFQ that failed.
+    const rfq = await dispatchSupplierRfq(repeat[0].id);
+    return NextResponse.json(
+      { ok: true, replayed: true, inquiry: { ...repeat[0], status: rfq.status }, rfq },
+      { status: 200 },
+    );
+  }
 
   let fields: Record<string, unknown> = {};
   let files: File[] = [];
@@ -114,18 +138,18 @@ export async function POST(request: Request) {
   if (!buyerId) {
     const created = await query<{ id: string }>(
       "INSERT INTO buyers (company_name, contact_name, email, notes) VALUES ($1, $2, $3, $4) RETURNING id",
-      [company, contact || null, email || null, `Created from a CRM API inquiry by ${user.email}.`],
+      [company, contact || null, email || null, website ? "Created from the website contact form." : `Created from a CRM API inquiry by ${actor}.`],
     );
     buyerId = created[0].id;
   }
 
   const inserted = await query<InquiryOut>(
     `INSERT INTO inquiries (id, reference, buyer_id, category, details, idempotency_key)
-     SELECT n.id, 'CRM-' || lpad(n.id::text, 5, '0'), $1, $2, $3, $4
+     SELECT n.id, $5 || lpad(n.id::text, 5, '0'), $1, $2, $3, $4
      FROM (SELECT nextval(pg_get_serial_sequence('inquiries', 'id')) AS id) n
      ON CONFLICT (idempotency_key) DO NOTHING
      RETURNING id, reference, status, sla_deadline, created_at`,
-    [buyerId, category || null, details, key],
+    [buyerId, category || null, details, key, website ? "WEB-" : "CRM-"],
   );
   if (!inserted.length) {
     // A parallel request with the same key created it first.
@@ -147,9 +171,9 @@ export async function POST(request: Request) {
       blobUrl = blob.url;
       const rows = await query<{ id: string }>(
         "INSERT INTO attachments (entity_type, entity_id, document_type, original_filename, content_type, size_bytes, " +
-          "blob_url, blob_pathname, idempotency_key, uploaded_by) VALUES ('inquiry', $1, 'Buyer Document', $2, $3, $4, $5, $6, $7, $8) " +
+          "blob_url, blob_pathname, idempotency_key, uploaded_by) VALUES ('inquiry', $1, $9, $2, $3, $4, $5, $6, $7, $8) " +
           "ON CONFLICT (idempotency_key) DO NOTHING RETURNING id",
-        [inquiry.id, filename, f.type || "application/octet-stream", f.size, blob.url, blob.pathname, `${key}:file:${i}`, user.email],
+        [inquiry.id, filename, f.type || "application/octet-stream", f.size, blob.url, blob.pathname, `${key}:file:${i}`, actor, website ? "Supply List" : "Buyer Document"],
       );
       if (rows.length) stored.push({ id: rows[0].id, filename });
     } catch (err) {
@@ -161,14 +185,17 @@ export async function POST(request: Request) {
 
   await query("INSERT INTO activities (entity_type, entity_id, note, created_by) VALUES ('inquiry', $1, $2, $3)", [
     inquiry.id,
-    `Inquiry ${inquiry.reference} created via API${stored.length ? ` with ${stored.length} file(s)` : ""}.`,
-    user.email,
+    `Inquiry ${inquiry.reference} created via ${website ? "the website form" : "API"}${stored.length ? ` with ${stored.length} file(s)` : ""}${failed.length ? `; ${failed.length} file(s) could not be stored` : ""}.`,
+    actor,
   ]);
+
+  const rfq = await dispatchSupplierRfq(inquiry.id);
 
   return NextResponse.json(
     {
       ok: true,
-      inquiry,
+      inquiry: { ...inquiry, status: rfq.status },
+      rfq,
       attachments: stored.map((a) => ({ ...a, download: `/api/attachments/${a.id}` })),
       ...(failed.length ? { failed_attachments: failed } : {}),
     },

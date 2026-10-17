@@ -9,7 +9,7 @@ import { parseInquiryDetails, detail } from "@/lib/inquiry-details";
 import { buildProformaPdf } from "@/lib/proforma";
 import { calculateQuote, parseAmount, type QuoteLineInput } from "@/lib/quote";
 
-const QUOTABLE = ["new", "quoting", "quoted"];
+const QUOTABLE = ["new", "awaiting_supplier_pricing", "quoting", "quoted"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type InquiryRow = {

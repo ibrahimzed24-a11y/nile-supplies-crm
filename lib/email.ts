@@ -4,7 +4,7 @@ import { query } from "@/lib/db";
 export const OPS_EMAIL = "contact@nilesupplies.com";
 export const DEFAULT_FROM = "Nile Supplies <onboarding@resend.dev>";
 
-export type DispatchKind = "weekly_qc" | "post_delivery";
+export type DispatchKind = "weekly_qc" | "post_delivery" | "supplier_rfq";
 export type SendResult = { id: string | null; error: string | null };
 type Block = string | string[];
 

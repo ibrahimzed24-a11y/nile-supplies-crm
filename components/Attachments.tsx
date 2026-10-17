@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ALLOWED_EXTENSIONS, MAX_UPLOAD_BYTES, type AttachmentRow, type EntityType } from "@/lib/files";
+import { ALLOWED_EXTENSIONS, MAX_UPLOAD_BYTES, inlineType, type AttachmentRow, type EntityType } from "@/lib/files";
 
 export function formatBytes(value: unknown) {
   const n = Number(value);
@@ -30,7 +30,8 @@ export function Card({ title, children, id }: { title: string; children: ReactNo
   );
 }
 
-// Every link goes through the authenticated download route, which keeps the original filename.
+// Every link goes through the authenticated download route (session required), which streams the
+// stored Blob file under its original filename.
 export function AttachmentTable({ rows, empty }: { rows: AttachmentRow[]; empty: string }) {
   if (rows.length === 0) {
     return <p className="rounded-lg border border-dashed border-stone-300 px-4 py-5 text-center text-sm text-stone-500">{empty}</p>;
@@ -40,7 +41,7 @@ export function AttachmentTable({ rows, empty }: { rows: AttachmentRow[]; empty:
       <table className="min-w-full divide-y divide-stone-200 text-sm">
         <thead className="bg-nile-50">
           <tr>
-            {["File", "Type", "Size", "Uploaded", "By"].map((label) => (
+            {["File", "Type", "Size", "Uploaded", "By", ""].map((label) => (
               <th key={label} className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-nile-700">
                 {label}
               </th>
@@ -62,6 +63,24 @@ export function AttachmentTable({ rows, empty }: { rows: AttachmentRow[]; empty:
               <td className="whitespace-nowrap px-3 py-2 text-stone-700">{formatBytes(row.size_bytes)}</td>
               <td className="whitespace-nowrap px-3 py-2 text-stone-700">{stamp(row.created_at)}</td>
               <td className="whitespace-nowrap px-3 py-2 text-stone-700">{row.uploaded_by ?? "—"}</td>
+              <td className="whitespace-nowrap px-3 py-2 text-right">
+                {inlineType(row.original_filename) ? (
+                  <a
+                    href={`/api/attachments/${row.id}?view=1`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mr-3 font-medium text-nile-700 underline-offset-2 hover:underline"
+                  >
+                    View
+                  </a>
+                ) : null}
+                <a
+                  href={`/api/attachments/${row.id}`}
+                  className="font-medium text-nile-700 underline-offset-2 hover:underline"
+                >
+                  Download
+                </a>
+              </td>
             </tr>
           ))}
         </tbody>

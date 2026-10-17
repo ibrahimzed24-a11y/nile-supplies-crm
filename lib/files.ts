@@ -76,12 +76,24 @@ export async function removeBlob(url: string) {
   }
 }
 
+// Types the browser may show in a tab ("View"); everything else is only downloaded.
+const INLINE_TYPES: Record<string, string> = {
+  ".pdf": "application/pdf",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+};
+
+export function inlineType(filename: string): string | null {
+  return INLINE_TYPES[fileExtension(filename)] ?? null;
+}
+
 // RFC 6266 header that keeps non-ASCII filenames intact for every browser.
-export function contentDisposition(filename: string) {
+export function contentDisposition(filename: string, disposition: "attachment" | "inline" = "attachment") {
   const fallback = filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
   const encoded = encodeURIComponent(filename).replace(
     /['()*]/g,
     (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase(),
   );
-  return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+  return `${disposition}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
 }

@@ -8,16 +8,17 @@ import { DbNotice } from "@/components/DataTable";
 import { AttachmentTable, Card, Notice, UPLOAD_MESSAGES, UploadForm } from "@/components/Attachments";
 import { QuoteForm } from "@/components/QuoteForm";
 import { ATTACHMENT_COLUMNS, INQUIRY_DOCUMENT_TYPES, type AttachmentRow } from "@/lib/files";
-import { parseInquiryDetails } from "@/lib/inquiry-details";
+import { detail, parseInquiryDetails } from "@/lib/inquiry-details";
 import { formatMoney } from "@/lib/quote";
 import { saveQuote } from "./actions";
 
 export const metadata: Metadata = { title: "Inquiry" };
 
 const CLOSED = ["won", "lost", "closed"];
-const QUOTABLE = ["new", "quoting", "quoted"];
+const QUOTABLE = ["new", "awaiting_supplier_pricing", "quoting", "quoted"];
 const STATUS_LABELS: Record<string, string> = {
   new: "New",
+  awaiting_supplier_pricing: "Awaiting Supplier Pricing",
   quoting: "Quoting",
   quoted: "Quoted",
   won: "Won",
@@ -50,6 +51,11 @@ type InquiryRow = {
   atoll: string | null;
   country: string | null;
 };
+
+type RfqRow = { status: string; recipient: string | null; error: string | null; attempts: number; updated_at: Date };
+
+// Labels the website wrote for the file names; the files themselves are listed under Attached files.
+const FILE_LABELS = ["Attached files", "Attachments"];
 
 type QuoteRow = {
   id: string;
@@ -106,7 +112,7 @@ export default async function InquiryPage({
   const inquiry = rows[0];
   if (!inquiry) notFound();
 
-  const [attachments, quotes] = await Promise.all([
+  const [attachments, quotes, rfq] = await Promise.all([
     safeQuery<AttachmentRow>(
       `SELECT ${ATTACHMENT_COLUMNS} FROM attachments WHERE entity_type = 'inquiry' AND entity_id = $1 ORDER BY created_at DESC`,
       [id],
@@ -116,10 +122,23 @@ export default async function InquiryPage({
         "FROM quotes WHERE inquiry_id = $1 ORDER BY created_at DESC",
       [id],
     ),
+    safeQuery<RfqRow>(
+      "SELECT status, recipient, error, attempts, updated_at FROM email_dispatches " +
+        "WHERE kind = 'supplier_rfq' AND entity_type = 'inquiry' AND entity_id = $1 ORDER BY updated_at DESC LIMIT 1",
+      [id],
+    ),
   ]);
 
   const parsed = parseInquiryDetails(inquiry.details);
-  const shown = parsed.fields.filter(([k]) => !["Company", "Contact"].includes(k));
+  const shown = parsed.fields.filter(([k]) => !["Company", "Contact", ...FILE_LABELS].includes(k));
+  // File names an older website version listed without storing the file.
+  const storedNames = new Set(attachments.rows.map((a) => a.original_filename));
+  const missingFiles = FILE_LABELS.map((label) => detail(parsed, label))
+    .join(",")
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => name && name !== "—" && !storedNames.has(name));
+  const rfqDispatch = rfq.rows[0];
   const closed = CLOSED.includes(inquiry.status);
   const overdue = !closed && inquiry.sla_deadline.getTime() < Date.now();
   const statusLabel = STATUS_LABELS[inquiry.status] ?? inquiry.status;
@@ -191,7 +210,7 @@ export default async function InquiryPage({
         )}
       </Card>
 
-      <Card title="Attachments" id="attachments">
+      <Card title="Attached files" id="attachments">
         {attachments.error ? (
           <DbNotice error={attachments.error} />
         ) : (
@@ -200,7 +219,33 @@ export default async function InquiryPage({
             empty="No files stored for this inquiry yet. Files sent with website inquiries before this update were emailed only; upload them here to keep them with the inquiry."
           />
         )}
+        {missingFiles.length ? (
+          <p className="text-sm text-stone-600">
+            Listed in the inquiry but not stored (sent before file storage was connected, so only in the team email):{" "}
+            {missingFiles.join(", ")}
+          </p>
+        ) : null}
         <UploadForm entityType="inquiry" entityId={inquiry.id} uploadKey={randomUUID()} documentTypes={INQUIRY_DOCUMENT_TYPES} />
+      </Card>
+
+      <Card title="Supplier RFQ" id="rfq">
+        {rfqDispatch ? (
+          <p className="text-sm text-stone-700">
+            {rfqDispatch.status === "sent"
+              ? "Anonymous quote request emailed"
+              : rfqDispatch.status === "failed"
+                ? "Anonymous quote request failed"
+                : "Anonymous quote request in progress"}{" "}
+            ({rfqDispatch.recipient ?? "suppliers"}, {utc(rfqDispatch.updated_at)}
+            {rfqDispatch.attempts > 1 ? `, attempt ${rfqDispatch.attempts}` : ""})
+            {rfqDispatch.error ? `: ${rfqDispatch.error}` : "."}
+          </p>
+        ) : (
+          <p className="text-sm text-stone-500">
+            No quote request has been sent to suppliers for this inquiry. It is sent automatically when an inquiry arrives
+            and active Egyptian suppliers in the AVL match its category exactly.
+          </p>
+        )}
       </Card>
 
       <Card title="Quotes" id="quote">
