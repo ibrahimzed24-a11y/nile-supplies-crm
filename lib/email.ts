@@ -7,7 +7,7 @@ export const DEFAULT_FROM = "Nile Supplies <onboarding@resend.dev>";
 // must be verified in Resend; RESEND_FROM_EMAIL overrides it.
 export const BUSINESS_FROM = "Nile Supplies <contact@nilesupplies.com>";
 
-export type DispatchKind = "weekly_qc" | "post_delivery" | "supplier_rfq" | "supplier_quote_link" | "quote_pi" | "supplier_po";
+export type DispatchKind = "weekly_qc" | "post_delivery" | "supplier_rfq" | "supplier_quote_link" | "quote_pi" | "supplier_po" | "inbound_quote";
 export type SendResult = { id: string | null; error: string | null };
 export type EmailAttachment = { filename: string; content: Buffer };
 export type EmailOptions = {

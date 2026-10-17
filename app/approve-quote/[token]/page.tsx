@@ -8,10 +8,12 @@ export const metadata: Metadata = { title: "Approve quotation", robots: { index:
 export const dynamic = "force-dynamic";
 
 type QuoteRow = {
+  kind: string;
   pi_reference: string | null;
   total: string;
-  lead_time: string;
-  valid_until: string;
+  currency: string;
+  lead_time: string | null;
+  valid_until: string | null;
   approval_expires_at: Date | null;
   approved_at: Date | null;
   inquiry_reference: string | null;
@@ -60,30 +62,53 @@ export default async function ApproveQuotePage({
 }) {
   const { token } = await params;
   const { error, approved } = await searchParams;
-  const invalid = <Message title="Link not valid" text="This approval link is not valid. Please use the link in our proforma invoice email." />;
+  const invalid = <Message title="Link not valid" text="This approval link is not valid. Please use the link in our quotation email." />;
   if (!isToken(token)) return invalid;
 
+  const hash = hashToken(token);
   const rows = await query<QuoteRow>(
-    "SELECT sq.pi_reference, sq.total, sq.lead_time, sq.valid_until::text AS valid_until, sq.approval_expires_at, sq.approved_at, " +
+    "SELECT 'proforma' AS kind, sq.pi_reference, sq.total, 'USD' AS currency, sq.lead_time, sq.valid_until::text AS valid_until, sq.approval_expires_at, sq.approved_at, " +
       "i.reference AS inquiry_reference, i.category, b.company_name FROM supplier_quotes sq JOIN inquiries i ON i.id = sq.inquiry_id " +
       "LEFT JOIN buyers b ON b.id = i.buyer_id WHERE sq.approval_token_hash = $1 AND sq.pi_sent_at IS NOT NULL",
-    [hashToken(token)],
+    [hash],
   );
-  const quote = rows[0];
+  // Quotes built from a supplier's emailed reply (7% markup) use the same portal.
+  const quote =
+    rows[0] ??
+    (
+      await query<QuoteRow>(
+        "SELECT 'quote' AS kind, q.reference AS pi_reference, q.total, q.currency, q.lead_time, q.valid_until::text AS valid_until, q.approval_expires_at, q.approved_at, " +
+          "i.reference AS inquiry_reference, i.category, b.company_name FROM quotes q JOIN inquiries i ON i.id = q.inquiry_id " +
+          "LEFT JOIN buyers b ON b.id = i.buyer_id WHERE q.approval_token_hash = $1 AND q.sent_at IS NOT NULL",
+        [hash],
+      )
+    )[0];
   if (!quote) return invalid;
+  const proforma = quote.kind === "proforma";
+  const title = proforma ? `Proforma Invoice ${quote.pi_reference}` : `Price Quote ${quote.pi_reference}`;
+  const amount = `${quote.currency} ${formatMoney(Number(quote.total))}`;
   if (quote.approved_at)
     return (
       <Message
         title={approved ? "Thank you, your order is confirmed" : "Quotation already approved"}
-        text="We have received your approval and SWIFT receipt. Your order is now with our supplier; we will keep you updated by email."
+        text={
+          proforma
+            ? "We have received your approval and SWIFT receipt. Your order is now with our supplier; we will keep you updated by email."
+            : "We have received your approval and SWIFT receipt. We are placing your order and will keep you updated by email."
+        }
       />
     );
   if (!quote.approval_expires_at || new Date(quote.approval_expires_at).getTime() <= Date.now())
-    return <Message title="Quotation expired" text="This quotation is no longer valid. Please contact contact@nilesupplies.com for an updated proforma invoice." />;
+    return (
+      <Message
+        title="Quotation expired"
+        text={`This quotation is no longer valid. Please contact contact@nilesupplies.com for an updated ${proforma ? "proforma invoice" : "quote"}.`}
+      />
+    );
 
   return (
     <Shell>
-      <h2 className="font-serif text-xl text-nile-900">Proforma Invoice {quote.pi_reference}</h2>
+      <h2 className="font-serif text-xl text-nile-900">{title}</h2>
       <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
         <div>
           <dt className="font-medium text-stone-700">Inquiry</dt>
@@ -94,12 +119,12 @@ export default async function ApproveQuotePage({
           <dd className="text-stone-900">{quote.company_name ?? "-"}</dd>
         </div>
         <div>
-          <dt className="font-medium text-stone-700">Total (goods and freight)</dt>
-          <dd className="text-lg font-semibold text-nile-900">USD {formatMoney(Number(quote.total))}</dd>
+          <dt className="font-medium text-stone-700">{proforma ? "Total (goods and freight)" : "Total (inclusive of all sourcing fees)"}</dt>
+          <dd className="text-lg font-semibold text-nile-900">{amount}</dd>
         </div>
         <div>
           <dt className="font-medium text-stone-700">Lead time</dt>
-          <dd className="text-stone-900">{quote.lead_time}</dd>
+          <dd className="text-stone-900">{quote.lead_time ?? "-"}</dd>
         </div>
         <div>
           <dt className="font-medium text-stone-700">Category</dt>
@@ -107,10 +132,10 @@ export default async function ApproveQuotePage({
         </div>
         <div>
           <dt className="font-medium text-stone-700">Valid until</dt>
-          <dd className="text-stone-900">{quote.valid_until}</dd>
+          <dd className="text-stone-900">{quote.valid_until ?? "-"}</dd>
         </div>
       </dl>
-      <p className="mt-3 text-xs text-stone-500">The full proforma invoice is attached to our email.</p>
+      <p className="mt-3 text-xs text-stone-500">The full {proforma ? "proforma invoice" : "quote"} is attached to our email.</p>
 
       <form method="post" action={`/approve-quote/${token}/submit`} encType="multipart/form-data" className="mt-6 space-y-4">
         {error && ERRORS[error] ? (
@@ -125,11 +150,11 @@ export default async function ApproveQuotePage({
         <label className="flex items-start gap-2 text-sm">
           <input name="approve" type="checkbox" value="yes" required className="mt-1" />
           <span className="text-stone-700">
-            I approve Proforma Invoice {quote.pi_reference} for USD {formatMoney(Number(quote.total))} and confirm the deposit was sent.
+            I approve {title} for {amount} and confirm the deposit was sent.
           </span>
         </label>
         <button className="w-full rounded-md bg-nile-900 px-4 py-2 text-sm font-semibold text-white hover:bg-nile-700">
-          Approve quotation
+          {proforma ? "Approve quotation" : "Confirm Order"}
         </button>
         <p className="text-xs text-stone-500">This link can be used once.</p>
       </form>

@@ -22,6 +22,7 @@ const STATUS_LABELS: Record<string, string> = {
   awaiting_supplier_pricing: "Awaiting Supplier Pricing",
   quoting: "Quoting",
   quoted: "Quoted",
+  "Marked Up & Ready": "Marked Up & Ready",
   won: "Won",
   lost: "Lost",
   closed: "Closed",

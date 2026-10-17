@@ -48,8 +48,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ tok
       [hash],
     )
   )[0];
-  // Used, expired or unknown: the page explains which.
-  if (!quote) return back("");
+  // Not a supplier-link proforma: try a quote built from a supplier's emailed reply.
+  if (!quote) return approveEmailedQuote(hash, file, contentType, back);
 
   const filename = cleanFilename(file.name);
   let blob: { url: string; pathname: string };
@@ -114,5 +114,84 @@ export async function POST(request: Request, { params }: { params: Promise<{ tok
 
   // The PO goes out now; a failure stays at Deposit Received with a retry on the order page.
   await issuePurchaseOrder(orderId, "buyer approval");
+  return back("approved=1");
+}
+
+type EmailedQuoteRow = { id: string; reference: string; total: string; currency: string; inquiry_reference: string | null };
+
+// A quote built from a supplier's emailed reply (7% markup): the same single statement consumes the
+// token, creates the order at Deposit Received and records the receipt. The purchase order to the
+// supplier is then issued by staff from the order page.
+async function approveEmailedQuote(hash: string, file: File, contentType: string, back: (query: string) => Response) {
+  const quote = (
+    await query<EmailedQuoteRow>(
+      "SELECT q.id, q.reference, q.total, q.currency, i.reference AS inquiry_reference FROM quotes q " +
+        "JOIN inquiries i ON i.id = q.inquiry_id WHERE q.approval_token_hash = $1 AND q.sent_at IS NOT NULL " +
+        "AND q.approved_at IS NULL AND q.approval_expires_at > now()",
+      [hash],
+    )
+  )[0];
+  if (!quote) return back("");
+
+  const filename = cleanFilename(file.name);
+  let blob: { url: string; pathname: string };
+  try {
+    blob = await uploadToBlob("order", `q${quote.id}`, filename, file, contentType);
+  } catch (err) {
+    console.error("approve-quote: receipt upload failed", err instanceof Error ? err.message : String(err));
+    return back("error=storage");
+  }
+
+  const inquiryRef = quote.inquiry_reference ?? `INQ-Q${quote.id}`;
+  let orderId: string | null = null;
+  for (const reference of [`ORD-${inquiryRef}`, `ORD-${inquiryRef}-Q${quote.id}`]) {
+    try {
+      const rows = await query<{ id: string }>(
+        `WITH a AS (
+           UPDATE quotes SET approved_at = now()
+           WHERE approval_token_hash = $1 AND approved_at IS NULL AND sent_at IS NOT NULL AND approval_expires_at > now()
+           RETURNING id, inquiry_id, supplier_id, total, currency, reference
+         ), o AS (
+           INSERT INTO orders (reference, inquiry_id, buyer_id, supplier_id, shipment_stage, value_usd, quote_id)
+           SELECT $2, a.inquiry_id, i.buyer_id, a.supplier_id, 'Deposit Received', CASE WHEN a.currency = 'USD' THEN a.total END, a.id
+           FROM a JOIN inquiries i ON i.id = a.inquiry_id
+           RETURNING id, inquiry_id
+         ), att AS (
+           INSERT INTO attachments (entity_type, entity_id, document_type, original_filename, content_type, size_bytes,
+                                    blob_url, blob_pathname, idempotency_key, uploaded_by)
+           SELECT 'order', o.id, $3, $4, $5, $6, $7, $8, 'swift:q:' || a.id, 'buyer (approval link)' FROM o, a
+         ), act AS (
+           INSERT INTO activities (entity_type, entity_id, note, created_by)
+           SELECT 'order', o.id, $9, 'buyer (approval link)' FROM o
+           UNION ALL
+           SELECT 'inquiry', o.inquiry_id, 'Buyer confirmed price quote ' || a.reference || ' and uploaded the SWIFT receipt; order ' || $2 || ' created.', 'buyer (approval link)' FROM o, a
+         )
+         SELECT id FROM o`,
+        [
+          hash,
+          reference,
+          SWIFT_RECEIPT_DOCUMENT_TYPE,
+          filename,
+          contentType,
+          file.size,
+          blob.url,
+          blob.pathname,
+          `Milestone: Deposit Received (buyer confirmed price quote ${quote.reference} for ${quote.currency} ${formatMoney(Number(quote.total))} and uploaded the SWIFT receipt). The purchase order to the supplier is to be issued by staff.`,
+        ],
+      );
+      orderId = rows[0]?.id ?? null;
+      break;
+    } catch (err) {
+      const code = (err as { code?: string; constraint?: string }).code;
+      if (code === "23505" && String((err as { constraint?: string }).constraint ?? "").includes("reference")) continue;
+      console.error("approve-quote: approval failed", err instanceof Error ? err.message : String(err));
+      await removeBlob(blob.url);
+      return back(code === "23505" ? "" : "error=server");
+    }
+  }
+  if (!orderId) {
+    await removeBlob(blob.url);
+    return back("");
+  }
   return back("approved=1");
 }

@@ -18,7 +18,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const STATUSES = ["new", "awaiting_supplier_pricing", "quoting", "quoted", "won", "lost", "closed"];
+const STATUSES = ["new", "awaiting_supplier_pricing", "quoting", "quoted", "Marked Up & Ready", "won", "lost", "closed"];
 const MAX_FILES = 5;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const KEY = /^[A-Za-z0-9_\-:.]{8,128}$/;
