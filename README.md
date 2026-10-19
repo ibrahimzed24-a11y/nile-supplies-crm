@@ -23,7 +23,7 @@ Internal CRM and admin dashboard for Nile Supplies, served at **crm.nilesupplies
 | AUTH_SECRET | Set in Vercel project settings; generate with **npx auth secret** |
 | BLOB_READ_WRITE_TOKEN | Injected by Vercel when the Blob store is connected (Storage tab) |
 | RESEND_API_KEY | Resend dashboard > API Keys; set in Vercel project settings |
-| RESEND_FROM_EMAIL | Optional sender once the domain is verified in Resend |
+| RESEND_FROM_EMAIL | Optional sender display name; the address is always contact@nilesupplies.com (other addresses are ignored) |
 | CRON_SECRET | Long random value; Vercel Cron sends it as a Bearer token |
 
 Never commit real values. See **.env.example**.
