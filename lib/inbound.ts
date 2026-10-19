@@ -40,6 +40,8 @@ const CONTENT_TYPES: Record<string, string> = {
 type ReceivedEmail = {
   id: string;
   from: string | null;
+  to: string[] | string | null;
+  cc?: string[] | string | null;
   subject: string | null;
   html: string | null;
   text: string | null;
@@ -472,6 +474,9 @@ async function handle(resend: Resend, emailId: string): Promise<Result> {
   const got = (await resend.emails.receiving.get(emailId)) as unknown as { data: ReceivedEmail | null; error: { message?: string } | null };
   if (got.error || !got.data) throw new Error(`Resend receiving.get failed: ${got.error?.message ?? "no data"}`);
   const email = got.data;
+  // Only mail received at the business mailbox is processed.
+  const recipients = [email.to, email.cc].flat().map((r) => senderParts(String(r ?? "")).address);
+  if (!recipients.includes(OPS_EMAIL)) return { status: "held", detail: `Not addressed to ${OPS_EMAIL}; not processed.` };
   const listed = (await resend.emails.receiving.attachments.list({ emailId })) as unknown as {
     data: { data?: InboundAttachment[] } | null;
     error: { message?: string } | null;
