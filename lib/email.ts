@@ -2,10 +2,10 @@ import { Resend } from "resend";
 import { query } from "@/lib/db";
 
 export const OPS_EMAIL = "contact@nilesupplies.com";
-export const DEFAULT_FROM = "Nile Supplies <onboarding@resend.dev>";
-// Sender for buyer and supplier documents (proforma invoices, purchase orders). nilesupplies.com
-// must be verified in Resend; RESEND_FROM_EMAIL overrides it.
+// Every buyer and supplier email is sent from, and answered at, this one mailbox. nilesupplies.com
+// must be verified in Resend. RESEND_FROM_EMAIL may only change the display name.
 export const BUSINESS_FROM = "Nile Supplies <contact@nilesupplies.com>";
+export const DEFAULT_FROM = BUSINESS_FROM;
 
 export type DispatchKind = "weekly_qc" | "post_delivery" | "supplier_rfq" | "supplier_quote_link" | "quote_pi" | "supplier_po" | "inbound_quote";
 export type SendResult = { id: string | null; error: string | null };
@@ -27,8 +27,15 @@ export function emailConfigured() {
   return cleanEnv(process.env.RESEND_API_KEY).length > 0;
 }
 
+// A sender whose address is not OPS_EMAIL is ignored, so no other mailbox can be used.
+function senderOrDefault(value: string | undefined) {
+  const from = cleanEnv(value);
+  const address = (from.match(/<([^>]+)>/)?.[1] ?? from).trim().toLowerCase();
+  return address === OPS_EMAIL ? from : BUSINESS_FROM;
+}
+
 export function businessFrom() {
-  return cleanEnv(process.env.RESEND_FROM_EMAIL) || BUSINESS_FROM;
+  return senderOrDefault(process.env.RESEND_FROM_EMAIL);
 }
 
 const HTML_ENTITIES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -46,7 +53,7 @@ export async function sendEmail(
 ): Promise<SendResult> {
   const key = cleanEnv(process.env.RESEND_API_KEY);
   if (!key) return { id: null, error: "RESEND_API_KEY is not set" };
-  const from = options.from || cleanEnv(process.env.RESEND_FROM_EMAIL) || DEFAULT_FROM;
+  const from = senderOrDefault(options.from || process.env.RESEND_FROM_EMAIL);
   const footer = `Nile Supplies · ${OPS_EMAIL}`;
   const button = options.button
     ? `<p style="margin:20px 0"><a href="${escapeHtml(options.button.url)}" style="display:inline-block;background:#143d24;color:#ffffff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:bold">${escapeHtml(options.button.label)}</a></p>`
