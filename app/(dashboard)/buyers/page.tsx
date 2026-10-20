@@ -3,7 +3,8 @@ import { requireUser } from "@/auth";
 import { safeQuery } from "@/lib/db";
 import { DataTable, PageHeader, formatCell, type Column } from "@/components/DataTable";
 import { ButtonLink, FilterBar } from "@/components/Filters";
-import { BUYER_STATUSES, BUYER_STATUS_LABELS, BUYER_TYPES, likePattern, param, type SearchParams } from "@/lib/crm";
+import { OUTREACH_STATUSES } from "@/components/BuyerForm";
+import { BUYER_STATUSES, BUYER_STATUS_LABELS, BUYER_TYPES, dateOnly, likePattern, param, type SearchParams } from "@/lib/crm";
 
 export const metadata: Metadata = { title: "Buyers" };
 
@@ -14,6 +15,8 @@ const contactColumns: Column[] = [
   { key: "phone", label: "Phone" },
   { key: "property_type", label: "Buyer type" },
   { key: "status", label: "Status", render: (row) => BUYER_STATUS_LABELS[String(row.status)] ?? formatCell(row.status) },
+  { key: "outreach_status", label: "Outreach" },
+  { key: "last_contact_date", label: "Last contact", render: (row) => dateOnly(row.last_contact_date) || "—" },
   { key: "inquiries", label: "Inquiries" },
 ];
 
@@ -35,6 +38,8 @@ export default async function BuyersPage({ searchParams }: { searchParams: Promi
   const typeParam = param(sp, "type", 80);
   const type = BUYER_TYPES.includes(typeParam) ? typeParam : "";
   const view = param(sp, "view", 20) === "company" ? "company" : "";
+  const outreachParam = param(sp, "outreach", 60);
+  const outreach = outreachParam === "none" || OUTREACH_STATUSES.includes(outreachParam) ? outreachParam : "";
 
   const where: string[] = [];
   const values: unknown[] = [];
@@ -49,7 +54,13 @@ export default async function BuyersPage({ searchParams }: { searchParams: Promi
   }
   if (type) {
     values.push(type);
-    where.push(`b.property_type = $${values.length}`);
+    where.push(`b.property_type = ${values.length}`);
+  }
+  if (outreach === "none") {
+    where.push("b.outreach_status IS NULL");
+  } else if (outreach) {
+    values.push(outreach);
+    where.push(`b.outreach_status = ${values.length}`);
   }
   const filter = where.length ? "WHERE " + where.join(" AND ") + " " : "";
   const inquiryCount = "(SELECT count(*) FROM inquiries i WHERE i.buyer_id = b.id)";
@@ -64,7 +75,7 @@ export default async function BuyersPage({ searchParams }: { searchParams: Promi
         values,
       )
     : await safeQuery(
-        "SELECT b.id, b.company_name, b.contact_name, b.email, b.phone, b.property_type, b.status, " +
+        "SELECT b.id, b.company_name, b.contact_name, b.email, b.phone, b.property_type, b.status, b.outreach_status, b.last_contact_date, " +
           `${inquiryCount}::int AS inquiries FROM buyers b ${filter}ORDER BY b.created_at DESC LIMIT 300`,
         values,
       );
@@ -84,6 +95,12 @@ export default async function BuyersPage({ searchParams }: { searchParams: Promi
         selects={[
           { name: "status", label: "Status", value: status, options: BUYER_STATUSES.map((s) => ({ value: s, label: BUYER_STATUS_LABELS[s] })) },
           { name: "type", label: "Buyer type", value: type, options: BUYER_TYPES.map((t) => ({ value: t, label: t })) },
+          {
+            name: "outreach",
+            label: "Outreach",
+            value: outreach,
+            options: [{ value: "none", label: "Not started" }, ...OUTREACH_STATUSES.map((s) => ({ value: s, label: s }))],
+          },
           { name: "view", label: "View", value: view, options: [{ value: "company", label: "Group by company" }] },
         ]}
       />
