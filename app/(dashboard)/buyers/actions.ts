@@ -6,6 +6,7 @@ import { requireUser } from "@/auth";
 import { query } from "@/lib/db";
 import { BUYER_STATUSES, EMAIL_PATTERN, ID, PHONE_PATTERN, formText } from "@/lib/crm";
 import { DATE_PATTERN, OUTREACH_STATUSES } from "@/components/BuyerForm";
+import { sendEmail1 } from "@/lib/outreach";
 
 // Creates a buyer contact, or updates one when the form carries an id. Every save is logged.
 export async function saveBuyer(formData: FormData) {
@@ -122,4 +123,23 @@ export async function completeBuyerTask(formData: FormData) {
   revalidatePath("/tasks");
   if (buyerId) revalidatePath(`/buyers/${buyerId}`);
   redirect(back === "tasks" || !buyerId ? "/tasks" : `/buyers/${buyerId}#tasks`);
+}
+
+// Sends outreach Email 1 to this buyer; on success the record and a follow-up task are updated.
+export async function sendBuyerEmail1(formData: FormData) {
+  const user = await requireUser();
+  const id = formText(formData, "buyer_id", 20);
+  if (!ID.test(id)) redirect("/buyers");
+  let outcome = "failed";
+  try {
+    const result = await sendEmail1(id, user.email);
+    outcome = result.ok ? "sent" : "failed";
+  } catch (err) {
+    console.error("buyers: Email 1 failed", err instanceof Error ? err.message : String(err));
+    outcome = "sync_failed";
+  }
+  revalidatePath("/buyers");
+  revalidatePath(`/buyers/${id}`);
+  revalidatePath("/tasks");
+  redirect(`/buyers/${id}?email1=${outcome}`);
 }
