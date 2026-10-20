@@ -11,8 +11,7 @@ export const ORDER_DOCUMENT_TYPES: string[] = [
   "Certificate of Origin",
   "Bill of Lading",
   "SWIFT Receipt",
-  "Purchase Order",
-];
+  "Purchase Order", "Milestone Evidence", "Temperature Log"];
 export const INQUIRY_DOCUMENT_TYPES: string[] = ["Supply List", "Buyer Document"];
 export const PROFORMA_DOCUMENT_TYPE = "Proforma Invoice";
 export const SWIFT_RECEIPT_DOCUMENT_TYPE = "SWIFT Receipt";

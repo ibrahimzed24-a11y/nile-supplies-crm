@@ -10,6 +10,7 @@ import { ATTACHMENT_COLUMNS, ORDER_DOCUMENT_TYPES, type AttachmentRow } from "@/
 import { ORDER_STAGES } from "@/lib/orders";
 import { formatMoney } from "@/lib/quote";
 import { issuePo, updateMilestone } from "./actions";
+import { OrderDetailsForm } from "@/components/OrderDetailsForm";
 
 export const metadata: Metadata = { title: "Order" };
 
@@ -35,6 +36,8 @@ type OrderRow = {
 type ActivityRow = { note: string; created_by: string | null; created_at: Date };
 
 const MILESTONE_MESSAGES: Record<string, string> = {
+  supplier_required: "Assign a supplier in the Supplier and ETA card before moving the order to PO Issued or later.",
+  eta_required: "Set an ETA in the Supplier and ETA card before marking the order Shipped.",
   stage: "Choose one of the listed milestones.",
   date: "The delivery time must be a valid date and time that is not in the future.",
   save_failed: "The milestone could not be saved. Please try again.",
@@ -173,6 +176,7 @@ export default async function OrderPage({
           </ol>
         </Card>
 
+        <OrderDetailsForm orderId={id} sp={sp} />
         <Card title="Update milestone">
           <form action={updateMilestone} className="space-y-3">
             <input type="hidden" name="order_id" value={order.id} />

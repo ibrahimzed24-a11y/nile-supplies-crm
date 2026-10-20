@@ -185,7 +185,7 @@ export async function dispatchSupplierRfq(inquiryId: string): Promise<RfqOutcome
     if (inquiry.status !== "new") return outcome;
 
     const category = oneLine(inquiry.category ?? "", 100);
-    const reference = inquiry.reference ?? `INQ-${inquiryId}`;
+    const reference = inquiry.reference ?? `CRM-${String(inquiryId).padStart(5, "0")}`;
     const suppliers = category
       ? await query<{ email: string }>(
           "SELECT DISTINCT lower(trim(email)) AS email FROM suppliers_avl " +

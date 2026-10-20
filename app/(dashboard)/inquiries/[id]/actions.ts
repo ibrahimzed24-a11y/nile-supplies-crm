@@ -86,7 +86,7 @@ export async function saveQuote(formData: FormData) {
 
   const totals = calculateQuote(lines, freight!, margin!);
   const count = await query<{ n: string }>("SELECT count(*)::text AS n FROM quotes WHERE inquiry_id = $1", [inquiryId]);
-  const inquiryRef = inquiry.reference ?? `INQ-${inquiry.id}`;
+  const inquiryRef = inquiry.reference ?? `CRM-${String(inquiry.id).padStart(5, "0")}`;
   const reference = `PI-${inquiryRef}-R${Number(count[0]?.n ?? 0) + 1}`;
   const issuedAt = new Date();
   const validUntil = new Date(issuedAt.getTime() + validityDays * 86_400_000).toISOString().slice(0, 10);
@@ -242,7 +242,7 @@ export async function createSupplierQuoteLink(_prev: SupplierLinkState, formData
     } else {
       const claim = await claimDispatch("supplier_quote_link", "inquiry", inquiryId, `link:${link.id}`, to);
       if (claim) {
-        const reference = link.reference ?? `INQ-${inquiryId}`;
+        const reference = link.reference ?? `CRM-${String(inquiryId).padStart(5, "0")}`;
         const result = await sendEmail(
           to,
           `Request for quotation ${reference} - Nile Supplies`,

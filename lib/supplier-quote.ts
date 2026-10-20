@@ -157,7 +157,7 @@ export async function issueProforma(supplierQuoteId: string, actor: string): Pro
     if (!sq) return { result: "failed", error: "supplier quote not found" };
     if (sq.pi_sent_at) return { result: "already_sent", error: null };
 
-    const inquiryRef = sq.inquiry_reference ?? `INQ-${sq.inquiry_id}`;
+    const inquiryRef = sq.inquiry_reference ?? `CRM-${String(sq.inquiry_id).padStart(5, "0")}`;
     const reference = sq.pi_reference ?? `PI-${inquiryRef}-S${sq.id}`;
     const period = `sq:${sq.id}`;
     const parsed = parseInquiryDetails(sq.details);
@@ -295,7 +295,7 @@ export async function issuePurchaseOrder(orderId: string, actor: string): Promis
     if (order.po_sent_at) return { result: "already_sent", error: null };
     if (order.shipment_stage !== "Deposit Received") return { result: "failed", error: `order is at ${order.shipment_stage}, not Deposit Received` };
 
-    const inquiryRef = order.inquiry_reference ?? `INQ-${order.id}`;
+    const inquiryRef = order.inquiry_reference ?? `CRM-${String(order.id).padStart(5, "0")}`;
     const poRef = `PO-${inquiryRef}`;
     const base = Number(order.base_price);
     const supplierName = order.supplier_company ?? "the supplier";
