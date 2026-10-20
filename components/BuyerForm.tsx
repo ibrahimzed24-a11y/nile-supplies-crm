@@ -1,4 +1,16 @@
-import { BUYER_STATUSES, BUYER_STATUS_LABELS, BUYER_TYPES } from "@/lib/crm";
+import { BUYER_STATUSES, BUYER_STATUS_LABELS, BUYER_TYPES, dateOnly } from "@/lib/crm";
+
+// Where a buyer stands in the cold email sequence, separate from the lifecycle status.
+export const OUTREACH_STATUSES = [
+  "Ready for Outreach",
+  "Outreach - Email 1 Sent",
+  "Outreach - Email 2 Sent",
+  "Outreach - Email 3 Sent",
+  "Outreach - Email 4 Sent",
+  "Replied",
+  "Do Not Contact",
+];
+export const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export type BuyerValues = {
   id?: string;
@@ -12,6 +24,8 @@ export type BuyerValues = {
   country?: string | null;
   status?: string | null;
   notes?: string | null;
+  outreach_status?: string | null;
+  last_contact_date?: Date | string | null;
 };
 
 export const BUYER_ERRORS: Record<string, string> = {
@@ -19,6 +33,8 @@ export const BUYER_ERRORS: Record<string, string> = {
   email: "That email address does not look valid.",
   phone: "That phone number does not look valid.",
   status: "Choose a lifecycle status from the list.",
+  outreach: "Choose an outreach status from the list.",
+  contact_date: "Last contact date must be a valid date.",
   duplicate: "A buyer with this email already exists. Open that record instead of creating a second one.",
   save_failed: "The buyer could not be saved. Nothing was changed; please try again.",
 };
@@ -38,6 +54,8 @@ export function FormError({ code, messages }: { code: string; messages: Record<s
 export function BuyerForm({ action, buyer, submitLabel }: { action: (formData: FormData) => Promise<void>; buyer: BuyerValues; submitLabel: string }) {
   const type = buyer.property_type ?? "";
   const types = type && !BUYER_TYPES.includes(type) ? [type, ...BUYER_TYPES] : BUYER_TYPES;
+  const current = buyer.outreach_status ?? "";
+  const outreach = current && !OUTREACH_STATUSES.includes(current) ? [current, ...OUTREACH_STATUSES] : OUTREACH_STATUSES;
   return (
     <form action={action} className="grid gap-4 sm:grid-cols-2">
       {buyer.id ? <input type="hidden" name="id" value={buyer.id} /> : null}
@@ -89,6 +107,21 @@ export function BuyerForm({ action, buyer, submitLabel }: { action: (formData: F
             </option>
           ))}
         </select>
+      </label>
+      <label className="text-sm">
+        <span className={label}>Outreach status</span>
+        <select name="outreach_status" defaultValue={buyer.outreach_status ?? ""} className={input}>
+          <option value="">Not started</option>
+          {outreach.map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="text-sm">
+        <span className={label}>Last contact date</span>
+        <input type="date" name="last_contact_date" defaultValue={dateOnly(buyer.last_contact_date)} className={input} />
       </label>
       <label className="text-sm sm:col-span-2">
         <span className={label}>Notes</span>
