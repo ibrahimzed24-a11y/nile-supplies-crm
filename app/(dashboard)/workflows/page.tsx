@@ -18,8 +18,15 @@ const BUTTON_LIGHT = "rounded-md border border-stone-300 bg-white px-3 py-1.5 te
 type Wf = { key: string; enabled: boolean; activated_at: string | null; activated_by: string | null };
 type Log = { id: string; workflow: string; outcome: string; detail: string | null; is_test: boolean; created_by: string | null; created_at: string };
 
-export default async function WorkflowsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  const sp = await searchParams;
+export default async function WorkflowsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const raw = await searchParams;
+  const sp: Record<string, string | undefined> = Object.fromEntries(
+    Object.entries(raw).map(([k, v]) => [k, Array.isArray(v) ? v[0] : v]),
+  );
   const admin = await getAdmin();
   const [wf, log, tests, alerts] = await Promise.all([
     safeQuery<Wf>("SELECT key, enabled, activated_at::text AS activated_at, activated_by FROM crm_workflows"),
@@ -41,7 +48,7 @@ export default async function WorkflowsPage({ searchParams }: { searchParams: Pr
         title="Workflows"
         description="Switch each CRM workflow on after its self-test passes. Test records are isolated and never emailed."
       />
-      <DbNotice error={wf.error} />
+      {wf.error && <DbNotice error={wf.error} />}
       {sp.error && <Notice tone="error">{sp.error}</Notice>}
       {sp.selftest && (
         <Notice tone={failed === "0" ? "success" : "error"}>{"Self-test finished: " + passed + " passed, " + failed + " failed. Details in the log below."}</Notice>
@@ -120,7 +127,7 @@ export default async function WorkflowsPage({ searchParams }: { searchParams: Pr
       </Card>
 
       <Card title="Workflow log" id="log">
-        <DbNotice error={log.error} />
+        {log.error && <DbNotice error={log.error} />}
         <div className="overflow-x-auto">
           <table className="min-w-full text-left text-sm">
             <thead className="text-xs uppercase tracking-wide text-stone-500">
