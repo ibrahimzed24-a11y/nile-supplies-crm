@@ -7,7 +7,7 @@ import { DataTable, PageHeader, formatCell, type Column } from "@/components/Dat
 import { BUYER_ERRORS, BuyerForm, FormError, type BuyerValues } from "@/components/BuyerForm";
 import { Badge } from "@/components/Filters";
 import { BUYER_STATUS_LABELS, ID, INQUIRY_STATUS_LABELS, dateOnly, param, utc, type SearchParams } from "@/lib/crm";
-import { addBuyerTask, completeBuyerTask, saveBuyer } from "../actions";
+import { addBuyerTask, completeBuyerTask, saveBuyer, sendBuyerEmail1 } from "../actions";
 
 export const metadata: Metadata = { title: "Buyer" };
 
@@ -68,6 +68,7 @@ export default async function BuyerPage({ params, searchParams }: { params: Prom
   const b = buyerResult.rows[0];
   if (!b) notFound();
   const error = param(sp, "error", 20);
+  const email1 = param(sp, "email1", 20);
   const today = new Date().toISOString().slice(0, 10);
   const inThreeDays = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
 
@@ -79,6 +80,17 @@ export default async function BuyerPage({ params, searchParams }: { params: Prom
       <PageHeader title={b.company_name ?? "Buyer"} description={[b.contact_name, b.property_type].filter(Boolean).join(" · ") || "Buyer contact"} />
       {param(sp, "saved", 2) ? <p className="rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800">Saved.</p> : null}
       <FormError code={error} messages={BUYER_ERRORS} />
+      {email1 === "sent" ? <p className="rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800">Email 1 sent. Record updated and follow-up task added.</p> : null}
+      {email1 === "failed" ? <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">Email 1 was not sent. The reason is in Activity below.</p> : null}
+      {email1 === "sync_failed" ? <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">Email 1 may have been sent but the record could not be fully updated. Check Activity and the Resend log.</p> : null}
+      {b.email && !b.outreach_status ? (
+        <form action={sendBuyerEmail1}>
+          <input type="hidden" name="buyer_id" value={b.id} />
+          <button type="submit" className="rounded-md bg-nile-900 px-4 py-2 text-sm font-medium text-white hover:bg-nile-700">
+            Send Email 1 (outreach)
+          </button>
+        </form>
+      ) : null}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="rounded-xl border border-stone-200 bg-white p-5 shadow-sm">
