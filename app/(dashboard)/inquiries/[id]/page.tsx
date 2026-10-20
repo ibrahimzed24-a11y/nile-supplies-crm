@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { InquiryWorkflow } from "@/components/InquiryWorkflow";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { randomUUID } from "node:crypto";
@@ -303,6 +304,7 @@ export default async function InquiryPage({
         <UploadForm entityType="inquiry" entityId={inquiry.id} uploadKey={randomUUID()} documentTypes={INQUIRY_DOCUMENT_TYPES} />
       </Card>
 
+      <InquiryWorkflow id={id} sp={sp} />
       <Card title="Supplier RFQ" id="rfq">
         {rfqDispatch ? (
           <p className="text-sm text-stone-700">
