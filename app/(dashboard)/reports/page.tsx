@@ -91,7 +91,7 @@ export default async function ReportsPage({
       {sp.denied && <Notice tone="error">Only an admin can do this. Ask an admin to verify deposits or run tests.</Notice>}
       {sp.error && <Notice tone="error">{sp.error}</Notice>}
       {migrationMissing && <Notice tone="error">Action buttons are off until database migration 008 (crm_report_actions) is run.</Notice>}
-      {(items.error || tiles.error) && <DbNotice error={items.error ?? tiles.error} />}
+      {(items.error || tiles.error) && <DbNotice error={items.error ?? tiles.error ?? ""} />}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Tile label="Critical" tone={t && t.critical > 0 ? "red" : "stone"} value={t ? String(t.critical) : "—"} note="Inquiries past the 48 h SLA with no quote sent" />
