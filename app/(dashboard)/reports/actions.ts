@@ -15,6 +15,7 @@ const fail = (msg: string) => msg.replace(/[^\w .,:()'$-]/g, " ").slice(0, 200);
 function back(formData: FormData, flags: Record<string, string>, hash = "#actions") {
   const params = new URLSearchParams();
   if (str(formData, "test") === "1") params.set("test", "1");
+  if (str(formData, "view") === "action") params.set("view", "action");
   const stage = str(formData, "stage_filter");
   if (stage) params.set("stage", stage);
   for (const [k, v] of Object.entries(flags)) params.set(k, v);
@@ -62,11 +63,13 @@ export async function completeAction(formData: FormData) {
   redirect(back(formData, done ? { done: "1" } : { dup: "already done" }));
 }
 
-export async function runSelfTest(formData: FormData) {
+// Diagnostics live on the admin-only /debug page, not in the business view.
+export async function runSelfTest() {
   const user = await getAdmin();
-  if (!user) redirect(back(formData, { denied: "selftest" }, "#tests"));
+  if (!user) redirect("/debug?denied=1");
   const results = await runReportsSelfTest(user.email);
   const failed = results.filter((r) => !r.pass).length;
   revalidatePath("/reports");
-  redirect(back(formData, { selftest: results.length - failed + "-" + failed }, "#tests"));
+  revalidatePath("/debug");
+  redirect("/debug?selftest=" + (results.length - failed) + "-" + failed);
 }

@@ -10,6 +10,7 @@ import {
   queueReportAction,
   topShare,
 } from "@/lib/reports";
+import { demandInsight, funnelInsight, loadPulse, trendOf, type PulseRow } from "@/lib/pulse";
 
 // Self-test for Reports & Actions. Pure checks of every rule, then an end-to-end pass on its own
 // test records (is_test, @example.test, paused supplier) that are deleted again in finally.
@@ -31,11 +32,27 @@ export async function runReportsSelfTest(actor: string) {
   const share = topShare([50, 30, 10, 10]);
   check("Top 3 share of revenue", share.share === 0.9, String(share.share));
   check("Top 3 share with no revenue is not a number", topShare([]).share === null);
+  check("Pulse: no trend without a previous window", trendOf(5, 4, null, 0) === null);
+  check("Pulse: no trend below the minimum sample", trendOf(5, 2, 4, 5) === null);
+  check("Pulse: trend is current minus previous", trendOf(5, 3, 4, 3)?.delta === 1);
+  const sample: PulseRow = {
+    inquiries: 4, quoted: 1, ordered: 1, delivered: 0, avg_quote_hours: 1, timed: 1, speed_cur: null, speed_cur_n: 0,
+    speed_prev: null, speed_prev_n: 0, conv_cur: 0, conv_cur_n: 0, conv_prev: 0, conv_prev_n: 0,
+    overdue_unquoted: 3, lost_unordered: 0, unlinked_orders: 0,
+  };
+  const said = funnelInsight(sample) ?? "";
+  check("Pulse: insight names the biggest funnel gap", said.startsWith("3 of 4 inquiries (75%) have no buyer quote yet") && said.includes("3 are past"), said);
+  check("Pulse: no insight without inquiries", funnelInsight({ ...sample, inquiries: 0, quoted: 0, ordered: 0 }) === null);
+  check("Pulse: no demand insight on a tie", demandInsight([
+    { category: "X", inquiries: 2, ordered: 0, order_value: 0 },
+    { category: "Y", inquiries: 2, ordered: 0, order_value: 0 },
+  ]) === null);
 
   const tag = "TEST-RPT-" + Date.now().toString(36).toUpperCase();
   const ids = { buyer: "", supplier: "", inquiries: [] as string[], orders: [] as string[] };
   try {
     const before = (await loadTiles(true)).rows[0];
+    const pulseBefore = await loadPulse(true);
     ids.buyer = (await query<{ id: string }>(
       "INSERT INTO buyers (company_name, contact_name, email, status, is_test) VALUES ($1, 'Self-test', $2, 'prospect', true) RETURNING id::text AS id",
       [tag + " Resort", tag.toLowerCase() + "@example.test"],
@@ -74,6 +91,18 @@ export async function runReportsSelfTest(actor: string) {
     };
     const F = await order("F", "Deposit Received", false);
     const G = await order("G", "Shipped", true);
+    // H: quoted 30 h after it arrived, ordered and delivered, for the funnel, speed, demand and pipeline checks.
+    const H = await inquiry("H", "quoted", 30, 18);
+    await query(
+      "INSERT INTO quotes (inquiry_id, reference, idempotency_key, currency, line_items, base_subtotal, margin_percent, margin_amount, freight, total, notes, created_by) " +
+        "VALUES ($1, $2, $2, 'USD', $3::jsonb, 1, 0, 0, 0, 1, 'TEST quote for the Reports self-test', $4)",
+      [H, tag + "-Q", JSON.stringify([{ description: tag + " item", quantity: 12.5, unit: "kg", basePrice: 0.08, unitPrice: 0.08, amount: 1, baseAmount: 1 }]), actor],
+    );
+    const I = (await query<{ id: string }>(
+      "INSERT INTO orders (reference, inquiry_id, buyer_id, supplier_id, shipment_stage, value_usd, delivered_at, is_test) VALUES ($1, $2, $3, $4, 'Delivered', 100, now(), true) RETURNING id::text AS id",
+      [tag + "-I", H, ids.buyer, ids.supplier],
+    ))[0].id;
+    ids.orders.push(I);
 
     const items = await loadActionItems(true);
     if (items.error) throw new Error(items.error);
@@ -99,6 +128,31 @@ export async function runReportsSelfTest(actor: string) {
       check("Tile Pending counts sourcing without supplier price", after.pending - before.pending === 2, before.pending + " => " + after.pending);
       check("Tile Milestones counts the order due today", after.due_today - before.due_today === 1, before.due_today + " => " + after.due_today);
     } else check("Tiles load", false, "no tile row");
+
+    const pulseAfter = await loadPulse(true);
+    const pb = pulseBefore.pulse;
+    const pa = pulseAfter.pulse;
+    if (pulseAfter.error || !pb || !pa) {
+      check("Pulse loads", false, pulseAfter.error ?? "no pulse row");
+    } else {
+      const d = (k: "inquiries" | "quoted" | "ordered" | "delivered" | "timed") => pa[k] - pb[k];
+      check("Funnel: Total Inquiries counts every inquiry", d("inquiries") === 6, String(d("inquiries")));
+      check("Funnel: Quotes Sent counts quoted, won and ordered inquiries", d("quoted") === 2, String(d("quoted")));
+      check("Funnel: Orders Placed counts the linked order", d("ordered") === 1, String(d("ordered")));
+      check("Funnel: Successfully Delivered counts the delivered order", d("delivered") === 1, String(d("delivered")));
+      check("Funnel: each step is at most the one before", pa.inquiries >= pa.quoted && pa.quoted >= pa.ordered && pa.ordered >= pa.delivered);
+      check("Sourcing speed: the quoted inquiry is timed", d("timed") === 1, String(d("timed")));
+    }
+    const plb = pulseBefore.pipeline;
+    const pla = pulseAfter.pipeline;
+    if (plb && pla) {
+      check("Pipeline: open orders counted, delivered order left out", pla.open_orders - plb.open_orders === 2 && pla.orders_value === plb.orders_value, plb.open_orders + " => " + pla.open_orders);
+      check("Pipeline: open orders without a value are flagged", pla.orders_no_value - plb.orders_no_value === 2);
+    } else check("Pipeline loads", false, pulseAfter.error ?? "no pipeline row");
+    const cat = (rows: typeof pulseAfter.categories) => rows.find((c) => c.category === "TEST reports")?.inquiries ?? 0;
+    check("Demand: category counts the test inquiries", cat(pulseAfter.categories) - cat(pulseBefore.categories) === 6, String(cat(pulseAfter.categories)));
+    const item = pulseAfter.products.find((r) => r.product === tag + " item");
+    check("Demand: quoted product volume kept per unit", item?.quantity === 12.5 && item?.unit === "kg", item ? item.quantity + " " + item.unit : "not listed");
 
     const rowA = find("inquiry", A);
     if (rowA) {
@@ -128,6 +182,7 @@ export async function runReportsSelfTest(actor: string) {
       if (ids.orders.length) await query("DELETE FROM orders WHERE is_test AND id = ANY($1::bigint[])", [ids.orders]);
       if (ids.inquiries.length) {
         await query("DELETE FROM supplier_offers WHERE is_test AND inquiry_id = ANY($1::bigint[])", [ids.inquiries]);
+        await query("DELETE FROM quotes WHERE inquiry_id IN (SELECT id FROM inquiries WHERE is_test AND id = ANY($1::bigint[]))", [ids.inquiries]);
         await query("DELETE FROM inquiries WHERE is_test AND id = ANY($1::bigint[])", [ids.inquiries]);
       }
       if (ids.supplier) await query("DELETE FROM suppliers WHERE is_test AND id = $1", [ids.supplier]);
