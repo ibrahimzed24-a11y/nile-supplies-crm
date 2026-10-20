@@ -6,6 +6,7 @@ import { detail, parseInquiryDetails } from "@/lib/inquiry-details";
 import { buildPriceQuotePdf } from "@/lib/price-quote";
 import { redactBuyer } from "@/lib/rfq";
 import { approvalUrl, newToken } from "@/lib/tokens";
+import { suppressSend } from "@/lib/testmode";
 
 // Blind broker workflow: a supplier's emailed reply to an RFQ becomes a scrubbed quote with exactly 7%
 // on every supplier base price, saved under the matched inquiry and emailed once to the buyer.
@@ -641,7 +642,9 @@ async function handle(resend: Resend, emailId: string): Promise<Result> {
     `<p style="margin:20px 0"><a href="${escapeHtml(url)}" style="display:inline-block;background:#143d24;color:#ffffff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:bold">Confirm Order</a></p>` +
     `</div>`;
   let result: SendResult;
-  try {
+  const suppressed = suppressSend(buyerEmail, "inbound_quote");
+  if (suppressed) result = suppressed;
+  else try {
     const { data, error } = await resend.emails.send(
       {
         from: businessFrom(),

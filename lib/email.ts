@@ -1,5 +1,6 @@
 import { Resend } from "resend";
 import { query } from "@/lib/db";
+import { suppressSend } from "@/lib/testmode";
 
 export const OPS_EMAIL = "contact@nilesupplies.com";
 // Every buyer and supplier email is sent from, and answered at, this one mailbox. nilesupplies.com
@@ -51,6 +52,8 @@ export async function sendEmail(
   blocks: Block[],
   options: EmailOptions = {},
 ): Promise<SendResult> {
+  const suppressed = suppressSend(to, subject);
+  if (suppressed) return suppressed;
   const key = cleanEnv(process.env.RESEND_API_KEY);
   if (!key) return { id: null, error: "RESEND_API_KEY is not set" };
   const from = senderOrDefault(options.from || process.env.RESEND_FROM_EMAIL);
@@ -116,7 +119,7 @@ export async function claimDispatch(
 export async function finishDispatch(id: string, result: SendResult) {
   await query("UPDATE email_dispatches SET status = $2, provider_id = $3, error = $4, updated_at = now() WHERE id = $1", [
     id,
-    result.error ? "failed" : "sent",
+    result.error ? "failed" : result.id?.startsWith("suppressed:") ? "suppressed" : "sent",
     result.id,
     result.error,
   ]);

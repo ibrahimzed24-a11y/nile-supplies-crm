@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { SlaBanner } from "@/components/SlaBanner";
 import Link from "next/link";
 import { requireUser } from "@/auth";
 import { safeQuery } from "@/lib/db";
@@ -184,6 +185,7 @@ export default async function DashboardPage() {
         </div>
       )}
 
+      <SlaBanner />
       <section className="space-y-4 rounded-xl border border-red-200 bg-white p-5 shadow-sm" aria-labelledby="attention">
         <h2 id="attention" className="flex items-center gap-2 font-serif text-lg text-nile-900">
           Needs attention <Badge tone={attentionCount ? "red" : "green"}>{String(attentionCount)}</Badge>

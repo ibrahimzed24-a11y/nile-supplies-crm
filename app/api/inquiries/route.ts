@@ -13,6 +13,8 @@ import {
   uploadToBlob,
 } from "@/lib/files";
 import { dispatchSupplierRfq } from "@/lib/rfq";
+import { isTestAddress } from "@/lib/testmode";
+import { findRecentDuplicate, inquiryDedupHash, recordDuplicate, workflowEnabled } from "@/lib/workflows";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -127,29 +129,46 @@ export async function POST(request: Request) {
     if (problem) errors.push(`${cleanFilename(f.name)}: ${problem}.`);
   }
   if (files.length && !hasBlobStorage()) errors.push("File storage is not configured.");
+  // Isolated test records: a test address (example.test and the like) or a staff request with "test": true.
+  const testFlag = !website && [true, "true", "1"].includes(fields.test as never);
+  if (testFlag && !isTestAddress(email)) errors.push("Test inquiries need a test buyer_email (for example name@example.test).");
+  const isTest = testFlag || isTestAddress(email);
   if (errors.length) return NextResponse.json({ ok: false, errors }, { status: 400 });
+
+  // De-duplication: the same buyer, category and request within the window is merged, not created twice.
+  const dedupHash = inquiryDedupHash(email || company, company, category || null, details);
+  if (await workflowEnabled("intake_dedup")) {
+    const duplicate = await findRecentDuplicate(dedupHash);
+    if (duplicate) {
+      await recordDuplicate(duplicate.id, actor, isTest);
+      return NextResponse.json({ ok: true, duplicate: true, inquiry: duplicate }, { status: 200 });
+    }
+  }
 
   // Same buyer matching as the website feed: by email first, otherwise a new buyer row.
   let buyerId: string | null = null;
   if (email) {
-    const found = await query<{ id: string }>("SELECT id FROM buyers WHERE lower(email) = $1 ORDER BY id LIMIT 1", [email]);
+    const found = await query<{ id: string }>(
+      "SELECT id FROM buyers WHERE lower(email) = $1 AND is_test = $2 ORDER BY id LIMIT 1",
+      [email, isTest],
+    );
     buyerId = found[0]?.id ?? null;
   }
   if (!buyerId) {
     const created = await query<{ id: string }>(
-      "INSERT INTO buyers (company_name, contact_name, email, notes) VALUES ($1, $2, $3, $4) RETURNING id",
-      [company, contact || null, email || null, website ? "Created from the website contact form." : `Created from a CRM API inquiry by ${actor}.`],
+      "INSERT INTO buyers (company_name, contact_name, email, notes, is_test) VALUES ($1, $2, $3, $4, $5) RETURNING id",
+      [company, contact || null, email || null, website ? "Created from the website contact form." : `Created from a CRM API inquiry by ${actor}.`, isTest],
     );
     buyerId = created[0].id;
   }
 
   const inserted = await query<InquiryOut>(
-    `INSERT INTO inquiries (id, reference, buyer_id, category, details, idempotency_key)
-     SELECT n.id, $5 || lpad(n.id::text, 5, '0'), $1, $2, $3, $4
+    `INSERT INTO inquiries (id, reference, buyer_id, category, details, idempotency_key, dedup_hash, is_test)
+     SELECT n.id, $5 || lpad(n.id::text, 5, '0'), $1, $2, $3, $4, $6, $7
      FROM (SELECT nextval(pg_get_serial_sequence('inquiries', 'id')) AS id) n
      ON CONFLICT (idempotency_key) DO NOTHING
      RETURNING id, reference, status, sla_deadline, created_at`,
-    [buyerId, category || null, details, key, website ? "WEB-" : "CRM-"],
+    [buyerId, category || null, details, key, isTest ? "TEST-" : website ? "WEB-" : "CRM-", dedupHash, isTest],
   );
   if (!inserted.length) {
     // A parallel request with the same key created it first.

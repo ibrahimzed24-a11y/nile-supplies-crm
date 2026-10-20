@@ -3,6 +3,7 @@ import { query } from "@/lib/db";
 import { OPS_EMAIL, claimDispatch, cleanEnv, escapeHtml, finishDispatch, type SendResult } from "@/lib/email";
 import { fileExtension } from "@/lib/files";
 import { detail, parseInquiryDetails } from "@/lib/inquiry-details";
+import { suppressSend } from "@/lib/testmode";
 
 // SOP-01 step 2: anonymous request for supplier pricing. Suppliers get the category, the requested
 // items, the timeline and the supply list; never the buyer's name, company, email or destination.
@@ -12,7 +13,7 @@ export const AWAITING_SUPPLIER_PRICING = "awaiting_supplier_pricing";
 export const MAX_RFQ_SUPPLIERS = 49;
 const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
 const BLOB_HOST = ".blob.vercel-storage.com";
-const DESTINATION_WORDS = ["Maldives", "Malé", "Male", "المالديف", "ماليه"];
+export const DESTINATION_WORDS = ["Maldives", "Malé", "Male", "المالديف", "ماليه"];
 const PHONES: [string, string][] = [
   ["Egypt / مصر", "+20 120 345 5111"],
   ["Maldives / المالديف", "+960 923 0264"],
@@ -38,6 +39,7 @@ type InquiryRow = {
   contact_name: string | null;
   email: string | null;
   atoll: string | null;
+  is_test: boolean;
 };
 
 type FileRow = { id: string; original_filename: string; blob_url: string | null };
@@ -59,7 +61,7 @@ export function redactBuyer(text: string, identifiers: (string | null | undefine
   return out;
 }
 
-function buildEmail(category: string, reference: string, items: string, requiredBy: string, attached: number) {
+export function buildEmail(category: string, reference: string, items: string, requiredBy: string, attached: number) {
   const c = escapeHtml(category);
   const ref = escapeHtml(reference);
   const phones = PHONES.map(
@@ -175,7 +177,7 @@ export async function dispatchSupplierRfq(inquiryId: string): Promise<RfqOutcome
   };
   try {
     const rows = await query<InquiryRow>(
-      "SELECT i.id, i.reference, i.category, i.details, i.status, b.company_name, b.contact_name, b.email, b.atoll " +
+      "SELECT i.id, i.reference, i.category, i.details, i.status, i.is_test, b.company_name, b.contact_name, b.email, b.atoll " +
         "FROM inquiries i LEFT JOIN buyers b ON b.id = i.buyer_id WHERE i.id = $1",
       [inquiryId],
     );
@@ -189,8 +191,8 @@ export async function dispatchSupplierRfq(inquiryId: string): Promise<RfqOutcome
     const suppliers = category
       ? await query<{ email: string }>(
           "SELECT DISTINCT lower(trim(email)) AS email FROM suppliers_avl " +
-            "WHERE is_active AND country = 'Egypt' AND category = $1 ORDER BY 1 LIMIT $2",
-          [category, MAX_RFQ_SUPPLIERS],
+            "WHERE is_active AND country = 'Egypt' AND category = $1 AND is_test = $3 ORDER BY 1 LIMIT $2",
+          [category, MAX_RFQ_SUPPLIERS, inquiry.is_test === true],
         )
       : [];
     outcome.matched = suppliers.length;
@@ -233,7 +235,11 @@ export async function dispatchSupplierRfq(inquiryId: string): Promise<RfqOutcome
 
     let sent: SendResult;
     const key = cleanEnv(process.env.RESEND_API_KEY);
-    if (!key) {
+    // Test inquiries only reach test suppliers, and nothing is sent in test mode.
+    const suppressed = suppressSend(inquiry.is_test ? [] : suppliers.map((s) => s.email), subject);
+    if (inquiry.is_test || suppressed) {
+      sent = suppressed ?? { id: `suppressed:${Date.now().toString(36)}`, error: null };
+    } else if (!key) {
       sent = { id: null, error: "RESEND_API_KEY is not set" };
     } else {
       try {
