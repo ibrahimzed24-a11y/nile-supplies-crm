@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { OrderLogistics } from "@/components/OrderLogistics";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { randomUUID } from "node:crypto";
@@ -177,6 +178,7 @@ export default async function OrderPage({
         </Card>
 
         <OrderDetailsForm orderId={id} sp={sp} />
+        <OrderLogistics id={id} sp={sp} />
         <Card title="Update milestone">
           <form action={updateMilestone} className="space-y-3">
             <input type="hidden" name="order_id" value={order.id} />
