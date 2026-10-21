@@ -1,6 +1,6 @@
 import { query } from "@/lib/db";
 import { sendEmail } from "@/lib/email";
-import { dispatchSupplierRfq } from "@/lib/rfq";
+import { buildEmail, dispatchSupplierRfq, groupSuppliers, latinLeftovers, parseRfqItems } from "@/lib/rfq";
 import {
   addOffer, changeInquiryStatus, createOrderFromInquiry, findRecentDuplicate, inquiryDedupHash, listOffers, logWorkflow,
   matchSuppliers, recordEta, recordTemperature, refreshAlerts, type WorkflowKey,
@@ -122,7 +122,16 @@ export async function runSelfTest(actor: string): Promise<StepResult[]> {
       "SELECT count(*)::int AS n FROM email_dispatches WHERE kind = 'supplier_rfq' AND entity_type = 'inquiry' AND entity_id = $1", [ctx.lateId],
     );
     check(count[0].n === 1, "second RFQ created another dispatch");
-    return matches.length + " test suppliers matched, none leaked to real matching; bilingual RFQ built and suppressed (not sent); repeat RFQ blocked" + (second ? "" : "");
+    // Arabic RFQ: a supplier gets only the items in the categories it covers, no English, no buyer phone.
+    const parsed = parseRfqItems("Procurement Pocket items:\n- Tomatoes (Fresh Produce): 5 Metric Tons (MT)\n- Egyptian Rice (Dry Goods): 5 Metric Tons (MT)\n\nNotes:\nPhone / WhatsApp: 9825115");
+    const groups = groupSuppliers([{ email: "a@example.test", company_name: "TEST", category: "Fresh Produce" }], ["fresh produce", "dry goods"], parsed.items);
+    check(groups.length === 1 && groups[0].items.map((i) => i.name).join() === "Tomatoes", "a Fresh Produce supplier should get Tomatoes only");
+    const ar = buildEmail({ reference: "TEST-1", categories: groups[0].categories, items: groups[0].items, freeText: "", requiredBy: "", attached: 0 });
+    const latin = latinLeftovers(ar, "TEST-1");
+    check(!latin.length, "English left in the Arabic RFQ: " + latin.join(", "));
+    check(!(ar.subject + ar.text + ar.html).includes("9825115"), "buyer phone leaked into the RFQ");
+    check(ar.text.includes("+20 120 345 5111") && ar.text.includes("+960 923 0264") && ar.text.includes("contact@nilesupplies.com"), "RFQ contact lines missing");
+    return matches.length + " test suppliers matched, none leaked to real matching; Arabic RFQ built (items filtered by category, no English) and suppressed (not sent); repeat RFQ blocked" + (second ? "" : "");
   });
 
   await step("quote_comparison", async () => {

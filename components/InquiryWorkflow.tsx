@@ -1,7 +1,6 @@
 import { query } from "@/lib/db";
-import { buildEmail, redactBuyer, DESTINATION_WORDS } from "@/lib/rfq";
+import { buildEmail, enCategory, latinLeftovers, loadRfqInquiry, planSupplierRfq } from "@/lib/rfq";
 import { INCOTERMS, OFFER_SOURCES, TRANSITIONS, listOffers, matchSuppliers, workflowEnabled } from "@/lib/workflows";
-import { parseInquiryDetails, detail } from "@/lib/inquiry-details";
 import { Card, Notice } from "@/components/Attachments";
 import { Badge } from "@/components/Filters";
 import { createOrder, saveOffer, setInquiryStatus } from "@/app/(dashboard)/workflows/actions";
@@ -39,20 +38,22 @@ export async function InquiryWorkflow({ id, sp }: { id: string; sp: Record<strin
   const due24 = inq.first_response_deadline ? Date.parse(inq.first_response_deadline) : null;
   const due48 = Date.parse(inq.sla_deadline);
   const open = ["new", "awaiting_supplier_pricing", "quoting"].includes(inq.status);
-  const matches = matching ? await matchSuppliers(inq.category, inq.is_test) : [];
+  const matches = matching ? await matchSuppliers(inq.category, inq.is_test, inq.details) : [];
   const offers = comparison || ordering ? await listOffers(id) : [];
   const suppliers = comparison
     ? await query<{ id: string; company_name: string }>("SELECT id::text AS id, company_name FROM suppliers WHERE is_test = $1 ORDER BY company_name", [inq.is_test])
     : [];
-  let preview = "";
-  if (matching && inq.category) {
-    const parsed = parseInquiryDetails(inq.details);
-    const items = redactBuyer(parsed.message || "", [inq.company_name, inq.contact_name, inq.email, parsed.contactName, parsed.contactEmail,
-      detail(parsed, "Company"), detail(parsed, "Delivery location"), ...DESTINATION_WORDS]).slice(0, 5000).trim();
-    const required = detail(parsed, "Required by");
-    preview = buildEmail(inq.category, inq.reference ?? "", items || "Please see the attached supply list. / يرجى الاطلاع على قائمة التوريد المرفقة.",
-      /^\d{4}-\d{2}-\d{2}$/.test(required) ? required : "", 0).text;
-  }
+  // Dry run of the supplier RFQ: the same plan and emails the dispatch would send, nothing is sent.
+  const rfqInquiry = matching ? await loadRfqInquiry(id) : null;
+  const plan = rfqInquiry ? await planSupplierRfq(rfqInquiry) : null;
+  const reference = inq.reference ?? "CRM-" + String(id).padStart(5, "0");
+  const previews = plan
+    ? plan.groups.map((g) => {
+        const email = buildEmail({ reference, categories: g.categories, items: g.items, freeText: plan.freeText, requiredBy: plan.requiredBy, attached: 0 });
+        return { group: g, email, latin: latinLeftovers(email, reference) };
+      })
+    : [];
+  const records = matches.filter((m) => m.source === "supplier");
   const best = new Map<string, string>();
   for (const o of offers) {
     const k = o.currency + "|" + o.incoterm;
@@ -93,15 +94,41 @@ export async function InquiryWorkflow({ id, sp }: { id: string; sp: Record<strin
         </Card>
       )}
 
-      {matching && (
-        <Card title="Supplier matching and bilingual RFQ">
-          {matches.length === 0 ? (
-            <p className="text-sm text-stone-500">{"No supplier on file covers " + (inq.category ?? "this category") + ". Add approved suppliers before sending an RFQ."}</p>
+      {matching && plan && (
+        <Card title="Supplier matching and Arabic RFQ">
+          {plan.groups.length === 0 ? (
+            <p className="text-sm text-stone-500">
+              {"No active approved supplier covers " + (plan.categories.map(enCategory).join(", ") || inq.category || "this category") + ". Add approved suppliers before sending an RFQ."}
+            </p>
           ) : (
+            <ul className="mb-3 space-y-2 text-sm">
+              {plan.groups.map((g) => (
+                <li key={g.categories.join("|")}>
+                  <Badge tone="green">{"Approved list: " + g.suppliers.length + " supplier(s) receive the RFQ"}</Badge>{" "}
+                  {"Cover " + g.categories.map(enCategory).join(", ") + ". Items sent: " +
+                    (g.items.length ? g.items.map((i) => i.name).join(", ") : "the request as written (no item list)")}
+                  <details className="mt-1">
+                    <summary className="cursor-pointer text-xs text-nile-700">Show the suppliers</summary>
+                    <p className="mt-1 text-xs text-stone-600">{g.suppliers.map((s) => s.company_name).join(", ")}</p>
+                  </details>
+                </li>
+              ))}
+            </ul>
+          )}
+          {plan.uncovered.length > 0 && (
+            <p className="mb-2 text-sm text-amber-700">{"Not sent to any supplier, no approved supplier covers their category: " + plan.uncovered.map((i) => i.name + " (" + i.category + ")").join(", ")}</p>
+          )}
+          {plan.withheld.length > 0 && (
+            <p className="mb-2 text-sm text-amber-700">{"Buyer notes left out of the supplier email (not in Arabic); pass them on yourself if they matter: " + plan.withheld.join(" | ")}</p>
+          )}
+          {plan.freeText && (
+            <p className="mb-2 text-sm text-amber-700">This request has no item list, so suppliers get the buyer&apos;s wording as written, under an Arabic heading.</p>
+          )}
+          {records.length > 0 && (
             <ul className="mb-3 space-y-1 text-sm">
-              {matches.map((m) => (
+              {records.map((m) => (
                 <li key={m.source + m.id}>
-                  <Badge tone={m.source === "avl" ? "green" : "stone"}>{m.source === "avl" ? "Approved list: receives the RFQ" : "Supplier record: not on the RFQ list"}</Badge>{" "}
+                  <Badge tone="stone">Supplier record: not on the RFQ list</Badge>{" "}
                   {m.company_name}
                   {m.lead_time ? " · lead time " + m.lead_time : ""}
                   {m.certs ? " · " + m.certs : ""}
@@ -109,12 +136,21 @@ export async function InquiryWorkflow({ id, sp }: { id: string; sp: Record<strin
               ))}
             </ul>
           )}
-          {preview && (
-            <details className="text-sm">
-              <summary className="cursor-pointer font-medium text-nile-700">Preview the bilingual RFQ (English / Arabic, buyer details removed)</summary>
-              <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded-md bg-stone-50 p-3 text-xs" dir="auto">{preview}</pre>
+          {previews.map((p) => (
+            <details key={p.group.categories.join("|")} className="mt-2 text-sm">
+              <summary className="cursor-pointer font-medium text-nile-700">
+                {"Preview the Arabic RFQ for " + p.group.suppliers.length + " supplier(s), " + p.group.categories.map(enCategory).join(", ") + " (dry run, buyer details removed, nothing is sent)"}
+              </summary>
+              <p className="mt-2 text-xs text-stone-500">From and reply-to: contact@nilesupplies.com · suppliers in BCC</p>
+              <p className="mt-1 rounded-md bg-stone-50 p-2 text-sm" dir="rtl" lang="ar">{"الموضوع: " + p.email.subject}</p>
+              <iframe title={"Arabic RFQ preview " + p.group.categories.join(", ")} srcDoc={p.email.html} sandbox="" className="mt-2 h-[36rem] w-full rounded-md border border-stone-200 bg-white" />
+              <p className={"mt-1 text-xs " + (p.latin.length ? "text-amber-700" : "text-green-700")}>
+                {p.latin.length
+                  ? "Language check: Latin text left in the email (untranslated names or the buyer's wording): " + p.latin.join(", ")
+                  : "Language check: Arabic only, apart from the reference, the EXW / FOB codes, the email address and the phone numbers."}
+              </p>
             </details>
-          )}
+          ))}
         </Card>
       )}
 

@@ -7,6 +7,11 @@ export const OPS_EMAIL = "contact@nilesupplies.com";
 // must be verified in Resend. RESEND_FROM_EMAIL may only change the display name.
 export const BUSINESS_FROM = "Nile Supplies <contact@nilesupplies.com>";
 export const DEFAULT_FROM = BUSINESS_FROM;
+// The business phones shown in supplier emails, with their Arabic labels.
+export const BUSINESS_PHONES: [string, string][] = [
+  ["هاتف مصر", "+20 120 345 5111"],
+  ["هاتف المالديف", "+960 923 0264"],
+];
 
 export type DispatchKind = "weekly_qc" | "post_delivery" | "supplier_rfq" | "supplier_quote_link" | "quote_pi" | "supplier_po" | "inbound_quote";
 export type SendResult = { id: string | null; error: string | null };
@@ -16,6 +21,8 @@ export type EmailOptions = {
   attachments?: EmailAttachment[];
   // A call-to-action link shown as a button (HTML) and as a plain line (text).
   button?: { label: string; url: string };
+  // "ar": right to left, with an Arabic footer carrying the business phones (supplier emails).
+  lang?: "ar";
 };
 type Block = string | string[];
 
@@ -57,12 +64,16 @@ export async function sendEmail(
   const key = cleanEnv(process.env.RESEND_API_KEY);
   if (!key) return { id: null, error: "RESEND_API_KEY is not set" };
   const from = senderOrDefault(options.from || process.env.RESEND_FROM_EMAIL);
-  const footer = `Nile Supplies · ${OPS_EMAIL}`;
+  const ar = options.lang === "ar";
+  // \u2066...\u2069 keeps the address and the numbers in their own order inside Arabic text.
+  const footer = ar
+    ? [`نايل سبلايز · البريد الإلكتروني: \u2066${OPS_EMAIL}\u2069`, ...BUSINESS_PHONES.map(([label, number]) => `${label}: \u2066${number}\u2069`)].join("\n")
+    : `Nile Supplies · ${OPS_EMAIL}`;
   const button = options.button
     ? `<p style="margin:20px 0"><a href="${escapeHtml(options.button.url)}" style="display:inline-block;background:#143d24;color:#ffffff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:bold">${escapeHtml(options.button.label)}</a></p>`
     : "";
-  const html = `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;color:#1f2a1f">
-<h2 style="font-family:Georgia,serif;color:#143d24">${escapeHtml(heading)}</h2>
+  const html = `<div${ar ? ' dir="rtl" lang="ar"' : ""} style="font-family:${ar ? "Tahoma," : ""}Arial,sans-serif;font-size:14px;line-height:1.6;color:#1f2a1f${ar ? ";text-align:right" : ""}">
+<h2 style="font-family:${ar ? "Tahoma,Arial,sans-serif" : "Georgia,serif"};color:#143d24">${escapeHtml(heading)}</h2>
 ${blocks
   .map((b) =>
     Array.isArray(b)
@@ -71,7 +82,7 @@ ${blocks
   )
   .join("\n")}
 ${button}
-<p style="color:#6b6b6b;font-size:12px">${escapeHtml(footer)}</p>
+<p style="color:#6b6b6b;font-size:12px;white-space:pre-wrap">${escapeHtml(footer)}</p>
 </div>`;
   const text = [
     heading,

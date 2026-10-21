@@ -12,6 +12,7 @@ import type { SupplierLinkState } from "@/components/SupplierLinkForm";
 import { businessFrom, claimDispatch, finishDispatch, sendEmail } from "@/lib/email";
 import { SUPPLIER_QUOTABLE, issueProforma } from "@/lib/supplier-quote";
 import { newToken, supplierQuoteUrl } from "@/lib/tokens";
+import { arCategory } from "@/lib/rfq";
 
 const QUOTABLE = ["new", "awaiting_supplier_pricing", "quoting", "quoted"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -245,15 +246,17 @@ export async function createSupplierQuoteLink(_prev: SupplierLinkState, formData
         const reference = link.reference ?? `CRM-${String(inquiryId).padStart(5, "0")}`;
         const result = await sendEmail(
           to,
-          `Request for quotation ${reference} - Nile Supplies`,
-          `Request for quotation ${reference}`,
+          `طلب عرض سعر ${reference} – نايل سبلايز`,
+          `طلب عرض سعر ${reference}`,
           [
-            `Dear ${link.contact || link.supplier},`,
-            `Nile Supplies would like your best price for ${link.category ?? "the items"} in request ${reference}.`,
-            "Open the secure link below to see the items and submit your Base Price (USD, total), Lead Time and Validity. The link can be used once.",
-            `The link expires on ${new Date(link.expires_at).toISOString().slice(0, 10)}.`,
+            "السادة الموردون الكرام،\nتحية طيبة وبعد،",
+            `يسر نايل سبلايز أن تطلب منكم أفضل سعر لأصناف ${link.category ? arCategory(link.category) : "الطلب"} في الطلب رقم ${reference}.`,
+            "يرجى فتح الرابط الآمن أدناه للاطلاع على الأصناف وإدخال السعر الأساسي (بالدولار الأمريكي، إجمالي)، ومدة التجهيز، ومدة صلاحية العرض. يمكن استخدام الرابط مرة واحدة فقط.",
+            `ينتهي الرابط بتاريخ \u2066${new Date(link.expires_at).toISOString().slice(0, 10)}\u2069.`,
+            "للاستفسار: يرجى الرد على هذه الرسالة مباشرةً.",
+            "مع خالص الشكر والتقدير،\nفريق المشتريات – نايل سبلايز",
           ],
-          { from: businessFrom(), button: { label: "Submit your quotation", url } },
+          { from: businessFrom(), button: { label: "تقديم عرض السعر", url }, lang: "ar" },
         );
         await finishDispatch(claim, result);
         if (result.error) emailError = `The email could not be sent (${result.error}); copy the link below and send it yourself.`;

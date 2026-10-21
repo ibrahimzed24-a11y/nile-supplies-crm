@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { query } from "@/lib/db";
 import { CERT_WARNING_DAYS, MIN_SUPPLIERS_PER_CATEGORY, PRODUCT_CATEGORIES } from "@/lib/crm";
+import { inquiryCategories } from "@/lib/rfq";
 
 // CRM workflows (migration 007). Each one is off until an admin activates it on /workflows, and every
 // run, test and failure is written to crm_workflow_log.
@@ -8,7 +9,7 @@ export const WORKFLOWS = [
   { key: "intake_dedup", label: "Inquiry intake and de-duplication" },
   { key: "sla_tracking", label: "24 h and 48 h SLA tracking with dashboard alerts" },
   { key: "status_transitions", label: "Inquiry status transitions" },
-  { key: "supplier_matching", label: "Supplier matching and bilingual RFQ preparation" },
+  { key: "supplier_matching", label: "Supplier matching and Arabic RFQ preparation" },
   { key: "quote_comparison", label: "Quote intake and multi-supplier comparison" },
   { key: "buyer_notifications", label: "Buyer quote notifications" },
   { key: "order_tracking", label: "Order creation and milestone tracking" },
@@ -122,20 +123,25 @@ export type SupplierMatch = {
   lead_time: string | null;
   certs: string | null;
 };
-export async function matchSuppliers(category: string | null, isTest: boolean): Promise<SupplierMatch[]> {
-  if (!category) return [];
+export async function matchSuppliers(category: string | null, isTest: boolean, details: string | null = null): Promise<SupplierMatch[]> {
+  // The categories of the requested items ("- Tomatoes (Fresh Produce): 5 kg"), or the inquiry's own
+  // category when it lists no items. A supplier covering several categories ("Fresh Produce, Dairy") matches any of them.
+  const categories = inquiryCategories(category ?? "", details);
+  if (!categories.length) return [];
   const avl = await query<SupplierMatch>(
     "SELECT 'avl' AS source, id::text AS id, supplier_id::text AS supplier_id, company_name, email, NULL AS lead_time, NULL AS certs " +
-      "FROM suppliers_avl WHERE is_active AND country = 'Egypt' AND category = $1 AND is_test = $2 ORDER BY id",
-    [category, isTest],
+      "FROM suppliers_avl WHERE is_active AND country = 'Egypt' AND is_test = $2 " +
+      "AND EXISTS (SELECT 1 FROM regexp_split_to_table(category, '\\s*[,;/|]\\s*') c WHERE lower(trim(c)) = ANY($1::text[])) ORDER BY id",
+    [categories, isTest],
   );
   const sup = await query<SupplierMatch>(
     "SELECT 'supplier' AS source, s.id::text AS id, s.id::text AS supplier_id, s.company_name, s.email, " +
       "CASE WHEN s.lead_time_min_days IS NOT NULL THEN s.lead_time_min_days || '-' || COALESCE(s.lead_time_max_days, s.lead_time_min_days) || ' days' END AS lead_time, " +
       "(SELECT string_agg(c.name || ' (expires ' || c.expires_on || ')', ', ' ORDER BY c.expires_on) FROM supplier_certifications c " +
       " WHERE c.supplier_id = s.id AND c.expires_on >= current_date) AS certs " +
-      "FROM suppliers s WHERE s.is_test = $2 AND (s.category = $1 OR $1 = ANY(s.categories)) ORDER BY s.company_name",
-    [category, isTest],
+      "FROM suppliers s WHERE s.is_test = $2 AND (lower(s.category) = ANY($1::text[]) " +
+      "OR EXISTS (SELECT 1 FROM unnest(s.categories) sc WHERE lower(sc) = ANY($1::text[]))) ORDER BY s.company_name",
+    [categories, isTest],
   );
   return [...avl, ...sup.filter((s) => !avl.some((a) => a.supplier_id === s.id))];
 }
