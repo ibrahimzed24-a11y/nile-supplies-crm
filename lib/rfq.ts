@@ -44,6 +44,22 @@ type InquiryRow = {
 
 type FileRow = { id: string; original_filename: string; blob_url: string | null };
 
+// The categories an inquiry covers: its own category plus the category of each requested item
+// ("- Tomatoes (Fresh Produce): 5 MT"), so a Multiple Categories request reaches the suppliers of
+// every category in it. Lower case, for matching.
+export function inquiryCategories(category: string, details: string | null) {
+  const found = new Set<string>();
+  if (category) found.add(category.toLowerCase());
+  for (const m of (details ?? "").matchAll(/^\s*-\s.*\(([^()\n]{2,60})\)\s*(?::|$)/gm)) found.add(m[1].trim().toLowerCase());
+  return [...found];
+}
+
+// Active Egyptian suppliers whose covered category (one, or several separated by , ; / |) is one of
+// the inquiry's categories.
+const MATCH_SQL =
+  "SELECT DISTINCT lower(trim(email)) AS email FROM suppliers_avl WHERE is_active AND country = 'Egypt' AND is_test = $3 " +
+  "AND EXISTS (SELECT 1 FROM regexp_split_to_table(category, '\\s*[,;/|]\\s*') c WHERE lower(trim(c)) = ANY($1::text[])) ORDER BY 1 LIMIT $2";
+
 const oneLine = (s: string, max: number) => s.replace(/[\r\n\t]+/g, " ").trim().slice(0, max);
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -188,21 +204,25 @@ export async function dispatchSupplierRfq(inquiryId: string): Promise<RfqOutcome
 
     const category = oneLine(inquiry.category ?? "", 100);
     const reference = inquiry.reference ?? `CRM-${String(inquiryId).padStart(5, "0")}`;
-    const suppliers = category
-      ? await query<{ email: string }>(
-          "SELECT DISTINCT lower(trim(email)) AS email FROM suppliers_avl " +
-            "WHERE is_active AND country = 'Egypt' AND category = $1 AND is_test = $3 ORDER BY 1 LIMIT $2",
-          [category, MAX_RFQ_SUPPLIERS, inquiry.is_test === true],
-        )
+    const categories = inquiryCategories(category, inquiry.details);
+    const suppliers = categories.length
+      ? await query<{ email: string }>(MATCH_SQL, [categories, MAX_RFQ_SUPPLIERS, inquiry.is_test === true])
       : [];
+    // A test inquiry never emails live suppliers; it only records how many would have matched.
+    const liveMatches =
+      inquiry.is_test && categories.length
+        ? (await query<{ email: string }>(MATCH_SQL, [categories, MAX_RFQ_SUPPLIERS, false])).length
+        : null;
     outcome.matched = suppliers.length;
     if (!suppliers.length) {
       outcome.result = "no_suppliers";
       await note(
         inquiry.id,
-        `Supplier RFQ not sent: no active Egyptian supplier in suppliers_avl has the category "${category || "none"}". Status stays New.`,
+        liveMatches === null
+          ? `Supplier RFQ not sent: no active Egyptian supplier in suppliers_avl covers "${categories.join(", ") || "none"}". Status stays New.`
+          : `Test inquiry: no supplier RFQ sent. ${liveMatches} active live supplier(s) cover "${categories.join(", ")}" and would receive it for a real inquiry. Status stays New.`,
       );
-      console.log("rfq: no matching suppliers", JSON.stringify({ inquiry: inquiry.id, category }));
+      console.log("rfq: no matching suppliers", JSON.stringify({ inquiry: inquiry.id, category, categories, liveMatches }));
       return outcome;
     }
 
