@@ -158,7 +158,7 @@ export default async function ReportsPage({
     loadOpenActions(isTest),
     loadPulse(isTest),
   ]);
-  const migrationMissing = Boolean(open.error && open.error.includes("crm_report_actions"));
+  const migrationMissing = Boolean(open.detail && open.detail.includes("crm_report_actions"));
   const openBy = new Map(open.rows.map((o) => [o.entity_type + ":" + o.entity_id + ":" + o.action, o]));
   const rows = stageFilter ? items.rows.filter((r) => r.stage === stageFilter) : items.rows;
   const t = tiles.rows[0];

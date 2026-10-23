@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { cronUnauthorized } from "@/lib/cron";
 import { emailConfigured } from "@/lib/email";
+import { opsAlert } from "@/lib/ops";
 import { runPostDeliveryChecks } from "@/lib/automation";
 
 export const runtime = "nodejs";
@@ -16,9 +17,14 @@ export async function GET(request: Request) {
   }
   try {
     const summary = await runPostDeliveryChecks();
+    if (summary.failed > 0) {
+      await opsAlert(`[CRM] Post-delivery: ${summary.failed} email(s) could not be sent`, summary.errors.slice(0, 10));
+    }
     return NextResponse.json({ ok: summary.failed === 0, ...summary });
   } catch (err) {
-    console.error("cron post-delivery failed", err instanceof Error ? err.message : String(err));
+    const message = err instanceof Error ? err.message : String(err);
+    console.error("cron post-delivery failed", message);
+    await opsAlert("[CRM] Post-delivery cron crashed", [message]);
     return NextResponse.json({ ok: false, error: "Post-delivery run failed." }, { status: 500 });
   }
 }

@@ -5,6 +5,7 @@ import {
   INQUIRY_DOCUMENT_TYPES,
   ORDER_DOCUMENT_TYPES,
   checkFile,
+  checkFileContent,
   cleanFilename,
   hasBlobStorage,
   isUploadedFile,
@@ -60,7 +61,7 @@ export async function POST(request: Request) {
 
   const file = form.get("file");
   if (!isUploadedFile(file)) return back(request, path, { upload_error: "no_file" });
-  const problem = checkFile(file);
+  const problem = checkFile(file) ?? (await checkFileContent(file));
   if (problem) return back(request, path, { upload_error: problem });
 
   // ENTITY_TABLE values are fixed identifiers, never user input.

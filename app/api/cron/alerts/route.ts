@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { cronUnauthorized } from "@/lib/cron";
+import { opsAlert } from "@/lib/ops";
 import { logWorkflow, refreshAlerts } from "@/lib/workflows";
 
 export const runtime = "nodejs";
@@ -16,6 +17,7 @@ export async function GET(request: Request) {
   } catch (err) {
     const message = err instanceof Error ? err.message : "alert refresh failed";
     await logWorkflow("sla_tracking", "failed", "Cron alert refresh: " + message);
+    await opsAlert("[CRM] Alert refresh cron crashed", [message]);
     return NextResponse.json({ ok: false, error: "alert refresh failed" }, { status: 500 });
   }
 }

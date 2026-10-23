@@ -144,6 +144,8 @@ export const UPLOAD_MESSAGES: Record<string, string> = {
   empty_file: "The file is empty. Please choose it again.",
   file_too_large: "Files must be 4 MB or smaller.",
   file_type: "That file type is not accepted. Use PDF, Excel, CSV, Word, JPG or PNG.",
+  file_content: "This file does not look like a real file of its type (its contents do not match the extension). Please re-export or re-save it, then upload again.",
+  file_unreadable: "The file could not be read. Please choose it again.",
   no_file: "Please choose a file to upload.",
   document_type: "Please choose a valid document type.",
   storage: "File storage is not available right now. Please try again shortly.",

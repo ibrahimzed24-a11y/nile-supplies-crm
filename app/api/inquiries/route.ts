@@ -6,6 +6,7 @@ import { normalizeEmail } from "@/lib/access";
 import {
   MAX_UPLOAD_BYTES,
   checkFile,
+  checkFileContent,
   cleanFilename,
   hasBlobStorage,
   isUploadedFile,
@@ -125,7 +126,7 @@ export async function POST(request: Request) {
   if (files.length > MAX_FILES) errors.push(`At most ${MAX_FILES} attachments.`);
   if (files.reduce((sum, f) => sum + f.size, 0) > MAX_UPLOAD_BYTES) errors.push("Attachments must total 4 MB or less.");
   for (const f of files) {
-    const problem = checkFile(f);
+    const problem = checkFile(f) ?? (await checkFileContent(f));
     if (problem) errors.push(`${cleanFilename(f.name)}: ${problem}.`);
   }
   if (files.length && !hasBlobStorage()) errors.push("File storage is not configured.");

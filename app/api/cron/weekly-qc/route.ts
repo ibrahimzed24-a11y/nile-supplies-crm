@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { cronUnauthorized } from "@/lib/cron";
 import { emailConfigured } from "@/lib/email";
+import { opsAlert } from "@/lib/ops";
 import { runWeeklyQc } from "@/lib/automation";
 
 export const runtime = "nodejs";
@@ -16,9 +17,15 @@ export async function GET(request: Request) {
   }
   try {
     const summary = await runWeeklyQc();
+    // Failed sends are retried by hand from the order page; the ops mailbox hears about them now.
+    if (summary.failed > 0) {
+      await opsAlert(`[CRM] Weekly QC: ${summary.failed} email(s) could not be sent`, summary.errors.slice(0, 10));
+    }
     return NextResponse.json({ ok: summary.failed === 0, ...summary });
   } catch (err) {
-    console.error("cron weekly-qc failed", err instanceof Error ? err.message : String(err));
+    const message = err instanceof Error ? err.message : String(err);
+    console.error("cron weekly-qc failed", message);
+    await opsAlert("[CRM] Weekly QC cron crashed", [message]);
     return NextResponse.json({ ok: false, error: "Weekly QC run failed." }, { status: 500 });
   }
 }

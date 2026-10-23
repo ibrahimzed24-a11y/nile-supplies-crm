@@ -1,4 +1,4 @@
-import { del, put } from "@vercel/blob";
+import { del, get, put } from "@vercel/blob";
 
 // Vercel functions accept request bodies up to 4.5 MB, so each upload is capped at 4 MB.
 export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
@@ -49,6 +49,36 @@ export function checkFile(file: { name: string; size: number }): string | null {
   return null;
 }
 
+// Magic-byte signatures for the formats the CRM accepts. An extension can claim anything;
+// these bytes cannot. .csv is plain text and has no signature, so it is accepted as-is
+// (the extension allowlist already excludes executable text types like .html or .svg).
+const SIGNATURES: Record<string, (b: Uint8Array) => boolean> = {
+  ".pdf": (b) => b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46, // %PDF
+  ".jpg": (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  ".jpeg": (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  ".png": (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47,
+  ".xlsx": (b) => b[0] === 0x50 && b[1] === 0x4b, // PK zip
+  ".docx": (b) => b[0] === 0x50 && b[1] === 0x4b, // PK zip
+  ".xls": (b) => b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0, // OLE2
+  ".doc": (b) => b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0, // OLE2
+  ".csv": () => true,
+};
+
+// Reads the first 8 bytes and checks them against the declared extension.
+// Returns an error code, or null when the content matches. Call after checkFile().
+export async function checkFileContent(file: File): Promise<string | null> {
+  const check = SIGNATURES[fileExtension(file.name)];
+  if (!check) return "file_type";
+  let head: Uint8Array;
+  try {
+    head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+  } catch {
+    return "file_unreadable";
+  }
+  if (head.length < 4 && check !== SIGNATURES[".csv"]) return "file_content";
+  return check(head) ? null : "file_content";
+}
+
 // Keeps the original name (any language) and only strips control characters and slashes.
 export function cleanFilename(name: string) {
   return name.replace(/[\u0000-\u001f\u007f\\/]+/g, "_").trim().slice(-200) || "file";
@@ -59,6 +89,9 @@ export function isUploadedFile(value: unknown): value is File {
 }
 
 // The random suffix keeps Blob URLs unguessable; the original filename lives in the database.
+// New files are written to the private store (only this app's proxy can open them). Stores that
+// predate private access reject the private upload, so the public store is the documented
+// fallback and uploads keep working either way.
 export async function uploadToBlob(
   entity: EntityType,
   entityId: string | number,
@@ -68,7 +101,48 @@ export async function uploadToBlob(
 ) {
   const safe = filename.normalize("NFKD").replace(/[^\w.\-]+/g, "_").replace(/_+/g, "_").slice(-100) || "file";
   const folder = entity === "inquiry" ? "inquiries" : "orders";
-  return put(`${folder}/${entityId}/${safe}`, body, { access: "public", addRandomSuffix: true, contentType });
+  const pathname = `${folder}/${entityId}/${safe}`;
+  try {
+    return await put(pathname, body, { access: "private", addRandomSuffix: true, contentType });
+  } catch (err) {
+    console.error(
+      "files: private upload unavailable, falling back to public store",
+      err instanceof Error ? err.message : String(err),
+    );
+    return put(pathname, body, { access: "public", addRandomSuffix: true, contentType });
+  }
+}
+
+// Opens a stored file for the authenticated download proxy. Private blobs are opened with
+// signed access using the server token; legacy public blobs (uploaded before the switch)
+// are fetched directly.
+export async function fetchStoredFile(
+  url: string,
+): Promise<{ body: ReadableStream<Uint8Array>; contentType: string | null; contentLength: string | null } | null> {
+  try {
+    const stored = await get(url, { access: "private" });
+    if (stored?.stream) {
+      return {
+        body: stored.stream,
+        contentType: stored.blob.contentType ?? null,
+        contentLength: String(stored.blob.size ?? ""),
+      };
+    }
+  } catch {
+    // Public blob or a store that does not know this URL: fall through to a plain fetch.
+  }
+  try {
+    const upstream = await fetch(url, { cache: "no-store" });
+    if (!upstream.ok || !upstream.body) return null;
+    return {
+      body: upstream.body,
+      contentType: upstream.headers.get("content-type"),
+      contentLength: upstream.headers.get("content-length"),
+    };
+  } catch (err) {
+    console.error("files: could not open stored file", err instanceof Error ? err.message : String(err));
+    return null;
+  }
 }
 
 export async function removeBlob(url: string) {

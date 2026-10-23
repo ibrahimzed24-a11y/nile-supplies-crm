@@ -6,6 +6,9 @@ export function normalizeEmail(value: unknown): string {
 }
 
 export function isAllowedEmail(value: unknown): boolean {
-  const parts = normalizeEmail(value).split("@");
+  const normalized = normalizeEmail(value);
+  // Same rule as the CHECK constraint on crm_users.email: no whitespace anywhere, exact domain.
+  if (/\s/.test(normalized)) return false;
+  const parts = normalized.split("@");
   return parts.length === 2 && parts[0].length > 0 && parts[1] === ALLOWED_EMAIL_DOMAIN;
 }

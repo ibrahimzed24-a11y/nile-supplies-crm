@@ -1,9 +1,11 @@
 import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { query } from "@/lib/db";
 import { isAllowedEmail, normalizeEmail } from "@/lib/access";
+import { clearLoginFailures, loginBlocked, recordLoginFailure } from "@/lib/rate-limit";
 
 type UserRow = {
   id: number;
@@ -11,6 +13,24 @@ type UserRow = {
   name: string | null;
   password_hash: string | null;
 };
+
+// First client IP behind Vercel's proxy, reduced to a stable key: the throttle never
+// needs the raw address, only something consistent per client.
+async function clientIp(): Promise<string> {
+  const h = await headers();
+  const raw = (h.get("x-forwarded-for") ?? "").split(",")[0].trim() || (h.get("x-real-ip") ?? "").trim();
+  return raw || "unknown";
+}
+
+// Re-checks the account on every guarded request, so setting is_active = false (or
+// deleting the row) revokes access immediately instead of at JWT expiry (8 hours).
+export async function isActiveStaff(email: string): Promise<boolean> {
+  const rows = await query<{ is_active: boolean }>(
+    "SELECT is_active FROM crm_users WHERE lower(email) = $1 LIMIT 1",
+    [email.toLowerCase()],
+  );
+  return rows[0]?.is_active === true;
+}
 
 // There is no sign-up route. Accounts are created by an administrator in the
 // crm_users table, and only active @nilesupplies.com users can sign in.
@@ -28,17 +48,28 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         const password = typeof credentials?.password === "string" ? credentials.password : "";
         if (!isAllowedEmail(email) || !password) return null;
 
+        const ip = await clientIp();
+        // Refused before bcrypt runs, so a flood is cheap to reject.
+        if (await loginBlocked(email, ip)) return null;
+
         try {
           const rows = await query<UserRow>(
             "SELECT id, email, name, password_hash FROM crm_users WHERE lower(email) = $1 AND is_active = true LIMIT 1",
             [email],
           );
           const user = rows[0];
-          if (!user?.password_hash) return null;
+          if (!user?.password_hash) {
+            await recordLoginFailure(email, ip);
+            return null;
+          }
 
           const valid = await bcrypt.compare(password, user.password_hash);
-          if (!valid) return null;
+          if (!valid) {
+            await recordLoginFailure(email, ip);
+            return null;
+          }
 
+          await clearLoginFailures(email);
           await query("UPDATE crm_users SET last_login_at = now() WHERE id = $1", [user.id]);
           return { id: String(user.id), email: user.email, name: user.name };
         } catch (err) {
@@ -58,7 +89,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 export async function requireUser() {
   const session = await auth();
   const email = session?.user?.email;
-  if (!email || !isAllowedEmail(email)) redirect("/login");
+  if (!email || !isAllowedEmail(email) || !(await isActiveStaff(email))) redirect("/login");
   return { email, name: session?.user?.name ?? null };
 }
 
@@ -66,7 +97,7 @@ export async function requireUser() {
 export async function getUser() {
   const session = await auth();
   const email = session?.user?.email;
-  if (!email || !isAllowedEmail(email)) return null;
+  if (!email || !isAllowedEmail(email) || !(await isActiveStaff(email))) return null;
   return { email, name: session?.user?.name ?? null };
 }
 
@@ -79,4 +110,10 @@ export async function getAdmin() {
     [user.email.toLowerCase()],
   );
   return rows[0]?.role === "admin" ? user : null;
+}
+
+// The caller's role, for navigation and page-level UI choices. Null when unknown.
+export async function getRole(email: string): Promise<string | null> {
+  const rows = await query<{ role: string | null }>("SELECT role FROM crm_users WHERE lower(email) = $1 LIMIT 1", [email.toLowerCase()]);
+  return rows[0]?.role ?? null;
 }

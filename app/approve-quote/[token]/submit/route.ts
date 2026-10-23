@@ -1,5 +1,5 @@
 import { query } from "@/lib/db";
-import { MAX_UPLOAD_BYTES, SWIFT_RECEIPT_DOCUMENT_TYPE, cleanFilename, fileExtension, hasBlobStorage, isUploadedFile, removeBlob, uploadToBlob } from "@/lib/files";
+import { MAX_UPLOAD_BYTES, SWIFT_RECEIPT_DOCUMENT_TYPE, checkFileContent, cleanFilename, fileExtension, hasBlobStorage, isUploadedFile, removeBlob, uploadToBlob } from "@/lib/files";
 import { formatMoney } from "@/lib/quote";
 import { issuePurchaseOrder } from "@/lib/supplier-quote";
 import { hashToken, isToken } from "@/lib/tokens";
@@ -37,6 +37,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ tok
   const ext = fileExtension(file.name);
   const contentType = RECEIPT_TYPES[ext];
   if (!contentType) return back("error=file_type");
+  if ((await checkFileContent(file)) !== null) return back("error=file_type");
   if (!hasBlobStorage()) return back("error=storage");
 
   const hash = hashToken(token);

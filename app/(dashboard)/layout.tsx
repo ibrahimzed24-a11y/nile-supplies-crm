@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { requireUser, signOut } from "@/auth";
+import { getRole, requireUser, signOut } from "@/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +22,8 @@ async function logout() {
 
 export default async function DashboardLayout({ children }: { children: ReactNode }) {
   const user = await requireUser();
+  const role = await getRole(user.email);
+  const nav = role === "admin" ? [...NAV, { href: "/admin/users", label: "Users" }] : NAV;
 
   return (
     <div className="min-h-screen md:flex">
@@ -31,7 +33,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
           <p className="text-xs uppercase tracking-[0.2em] text-gold">CRM</p>
         </div>
         <nav className="flex gap-1 overflow-x-auto px-3 pb-4 md:flex-col">
-          {NAV.map((item) => (
+          {nav.map((item) => (
             <Link
               key={item.href}
               href={item.href}
@@ -40,6 +42,12 @@ export default async function DashboardLayout({ children }: { children: ReactNod
               {item.label}
             </Link>
           ))}
+          <Link
+            href="/account"
+            className="rounded-md px-3 py-2 text-sm text-white/80 hover:bg-white/10 hover:text-white md:mt-auto"
+          >
+            Account
+          </Link>
         </nav>
       </aside>
       <div className="min-w-0 flex-1">

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getUser } from "@/auth";
 import { query } from "@/lib/db";
-import { contentDisposition, inlineType } from "@/lib/files";
+import { contentDisposition, fetchStoredFile, inlineType } from "@/lib/files";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,19 +25,18 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   if (!file.blob_url) return NextResponse.json({ ok: false, error: "The file was not stored." }, { status: 404 });
   const view = new URL(request.url).searchParams.get("view") === "1" ? inlineType(file.original_filename) : null;
 
-  const upstream = await fetch(file.blob_url, { cache: "no-store" });
-  if (!upstream.ok || !upstream.body) {
-    console.error("attachments: blob fetch failed", upstream.status);
+  const upstream = await fetchStoredFile(file.blob_url);
+  if (!upstream) {
+    console.error("attachments: blob fetch failed");
     return NextResponse.json({ ok: false, error: "The file is not available right now." }, { status: 502 });
   }
 
   const headers = new Headers({
-    "Content-Type": view ?? (file.content_type || "application/octet-stream"),
+    "Content-Type": view ?? file.content_type ?? upstream.contentType ?? "application/octet-stream",
     "Content-Disposition": contentDisposition(file.original_filename, view ? "inline" : "attachment"),
     "Cache-Control": "private, no-store",
     "X-Content-Type-Options": "nosniff",
   });
-  const length = upstream.headers.get("content-length");
-  if (length) headers.set("Content-Length", length);
+  if (upstream.contentLength) headers.set("Content-Length", upstream.contentLength);
   return new Response(upstream.body, { status: 200, headers });
 }
