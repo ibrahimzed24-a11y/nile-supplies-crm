@@ -1,23 +1,18 @@
 import { NextResponse } from "next/server";
-import { Resend } from "resend";
 import { getUser } from "@/auth";
-import { query } from "@/lib/db";
-import { OPS_EMAIL, businessFrom, cleanEnv } from "@/lib/email";
-import { suppressSend } from "@/lib/testmode";
+import { audit } from "@/lib/audit";
+import { allowedHost, sendOutreach } from "@/lib/outreach-send";
+import { allowHit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-// The attachment is fetched here, server-side, from these hosts only: a 4.9 MB PDF does not fit
-// in a request body to this function, and an open fetch would let the route read any URL.
-const ATTACHMENT_HOSTS = ["katteb.com", "nilesupplies.com", "public.blob.vercel-storage.com", "r2.dev"];
-const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const EMAIL = /^[^ @]+@[^ @]+[.][^ @]+$/;
-
-function allowedHost(url: URL) {
-  return url.protocol === "https:" && ATTACHMENT_HOSTS.some((h) => url.hostname === h || url.hostname.endsWith("." + h));
-}
+const IDEMPOTENCY_KEY = /^[A-Za-z0-9:._-]{8,200}$/;
+// Resend allows a few requests a second per key; 60 a minute per staff member keeps a batch well
+// inside that and stops a runaway script.
+const SENDS_PER_MINUTE = 60;
 
 function fail(error: string, status = 400) {
   return NextResponse.json({ ok: false, error }, { status });
@@ -25,12 +20,19 @@ function fail(error: string, status = 400) {
 
 // Sends one buyer outreach email with a file attached, through the CRM's own Resend key.
 // JSON body: { to, subject, html, text, attachment_url, filename, buyer_id? }. Signed-in staff only.
+// Optional Idempotency-Key header (or idempotency_key in the body): a repeat with the same key, or
+// the same email to the same inbox without a key, returns the first result with replayed: true.
 export async function POST(request: Request) {
   const user = await getUser();
   if (!user) return fail("Sign in first.", 401);
 
   const origin = request.headers.get("origin");
   if (origin && origin !== new URL(request.url).origin) return fail("Forbidden", 403);
+
+  if (!(await allowHit("outreach_send", user.email.toLowerCase(), SENDS_PER_MINUTE, 60))) {
+    await audit({ actor: user.email, action: "outreach.send", outcome: "refused", detail: { reason: "rate_limited" } });
+    return NextResponse.json({ ok: false, error: "Too many sends this minute; wait and try again." }, { status: 429, headers: { "Retry-After": "60" } });
+  }
 
   let body: Record<string, unknown>;
   try {
@@ -44,10 +46,12 @@ export async function POST(request: Request) {
   const text = String(body.text ?? "");
   const filename = String(body.filename ?? "").trim().replace(/[^A-Za-z0-9._ -]+/g, "_");
   const buyerId = body.buyer_id == null ? "" : String(body.buyer_id);
+  const callerKey = (request.headers.get("idempotency-key") ?? String(body.idempotency_key ?? "")).trim();
   if (!EMAIL.test(to)) return fail("Invalid recipient.");
   if (!subject || !html || !text) return fail("subject, html and text are all required.");
   if (!filename) return fail("filename is required.");
   if (buyerId && !/^[0-9]{1,18}$/.test(buyerId)) return fail("Invalid buyer_id.");
+  if (callerKey && !IDEMPOTENCY_KEY.test(callerKey)) return fail("Invalid Idempotency-Key (8-200 of A-Z a-z 0-9 : . _ -).");
 
   let source: URL;
   try {
@@ -57,59 +61,21 @@ export async function POST(request: Request) {
   }
   if (!allowedHost(source)) return fail("attachment_url host is not allowed.");
 
-  const key = cleanEnv(process.env.RESEND_API_KEY);
-  if (!key) return fail("RESEND_API_KEY is not set", 500);
-
-  const file = await fetch(source, { redirect: "follow" }).catch(() => null);
-  if (!file || !file.ok) return fail("Could not download the attachment (" + (file?.status ?? "network error") + ").", 502);
-  const content = Buffer.from(await file.arrayBuffer());
-  if (content.length === 0) return fail("The attachment is empty.", 502);
-  if (content.length > MAX_ATTACHMENT_BYTES) return fail("The attachment is too large.", 413);
-
-  let result: { id: string | null; error: string | null };
-  const suppressed = suppressSend(to, subject);
-  if (suppressed) {
-    result = suppressed;
-  } else {
-    try {
-      const { data, error } = await new Resend(key).emails.send({
-        from: businessFrom(),
-        to,
-        replyTo: OPS_EMAIL,
-        subject,
-        html,
-        text,
-        attachments: [{ filename, content }],
-      });
-      result = error
-        ? { id: null, error: (error.name + " " + error.message).slice(0, 300) }
-        : { id: data?.id ?? null, error: data?.id ? null : "Resend returned no message id" };
-    } catch (err) {
-      result = { id: null, error: (err instanceof Error ? err.message : String(err)).slice(0, 300) };
-    }
-  }
-
-  // The log must not turn a sent email into a reported failure.
-  let logged = true;
   try {
-    await query(
-      "INSERT INTO email_dispatches (kind, entity_type, entity_id, period, recipient, status, provider_id, error) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-      [
-        "buyer_outreach",
-        "buyer",
-        buyerId || "0",
-        new Date().toISOString(),
-        to,
-        result.error ? "failed" : result.id?.startsWith("suppressed:") ? "suppressed" : "sent",
-        result.id,
-        result.error,
-      ],
-    );
+    const outcome = await sendOutreach({ to, subject, html, text, attachmentUrl: source, filename, buyerId: buyerId || null, callerKey, actor: user.email });
+    if (!outcome.ok) return NextResponse.json({ ok: false, error: outcome.error, dispatch_id: outcome.dispatchId ?? null }, { status: outcome.status });
+    return NextResponse.json({
+      ok: true,
+      id: outcome.id,
+      replayed: outcome.replayed,
+      dispatch_id: outcome.dispatchId,
+      attachment: outcome.attachment,
+      logged: outcome.logged,
+    });
   } catch (err) {
-    logged = false;
-    console.error("buyer_outreach log failed", err instanceof Error ? err.message : err);
+    // The database was unreachable before anything was sent: safe to retry with the same key.
+    console.error("outreach send failed", err instanceof Error ? err.message : String(err));
+    await audit({ actor: user.email, action: "outreach.send", outcome: "error", detail: { stage: "claim" } });
+    return fail("The send could not be started; nothing was sent. Try again.", 503);
   }
-
-  if (result.error) return NextResponse.json({ ok: false, error: result.error, logged }, { status: 502 });
-  return NextResponse.json({ ok: true, id: result.id, attachment: { filename, bytes: content.length }, logged });
 }

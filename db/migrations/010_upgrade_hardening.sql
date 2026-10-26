@@ -29,7 +29,12 @@ ALTER TABLE inquiries ADD CONSTRAINT inquiries_status_check
 
 ALTER TABLE email_dispatches DROP CONSTRAINT IF EXISTS email_dispatches_kind_check;
 ALTER TABLE email_dispatches ADD CONSTRAINT email_dispatches_kind_check
-  CHECK (kind IN ('weekly_qc', 'post_delivery', 'supplier_rfq', 'supplier_quote_link', 'quote_pi', 'supplier_po', 'inbound_quote'));
+  CHECK (kind IN ('weekly_qc', 'post_delivery', 'supplier_rfq', 'supplier_quote_link', 'quote_pi', 'supplier_po', 'inbound_quote', 'buyer_outreach'));
+
+-- Kept in step with 011: re-running this file must not drop the buyer outreach kind.
+ALTER TABLE email_dispatches DROP CONSTRAINT IF EXISTS email_dispatches_entity_type_check;
+ALTER TABLE email_dispatches ADD CONSTRAINT email_dispatches_entity_type_check
+  CHECK (entity_type IN ('inquiry', 'order', 'buyer'));
 
 ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_shipment_stage_check;
 ALTER TABLE orders ADD CONSTRAINT orders_shipment_stage_check

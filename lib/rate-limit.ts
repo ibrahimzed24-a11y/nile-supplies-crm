@@ -63,3 +63,22 @@ export async function clearLoginFailures(email: string): Promise<void> {
     console.error("rate-limit: clear failed", err instanceof Error ? err.message : String(err));
   }
 }
+
+// Fixed-window limit for API routes, per bucket (the route) and key (the signed-in user). Records
+// the hit and returns false when the window is already full. Fails open like the login throttle:
+// a database blip must not stop staff work, and the route's own checks still apply.
+export async function allowHit(bucket: string, key: string, max: number, windowSeconds: number): Promise<boolean> {
+  try {
+    const rows = await query<Row>(
+      "WITH c AS (SELECT count(*) AS n FROM rate_limit_hits WHERE bucket = $1 AND key = $2 AND hit_at > now() - ($3 || ' seconds')::interval), " +
+        "ins AS (INSERT INTO rate_limit_hits (bucket, key) SELECT $1, $2 FROM c WHERE c.n < $4::bigint RETURNING 1) " +
+        "SELECT n::text AS n FROM c",
+      [bucket, key, String(windowSeconds), max],
+    );
+    if (Math.random() < 0.02) await query("DELETE FROM rate_limit_hits WHERE hit_at < now() - interval '1 day'", []);
+    return Number(rows[0]?.n ?? 0) < max;
+  } catch (err) {
+    console.error("rate-limit: hit failed", err instanceof Error ? err.message : String(err));
+    return true;
+  }
+}
