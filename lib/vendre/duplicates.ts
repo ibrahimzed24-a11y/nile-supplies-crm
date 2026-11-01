@@ -60,6 +60,7 @@ export async function findContactDuplicates(ctx: WorkspaceContext, candidate: Co
   const phone = phoneKey(candidate.phone);
   if (!email && !phone) return [];
   const rows = await scopedQuery<{ id: string; label: string; match_kind: MatchKind }>(
+    ctx,
     "SELECT id, full_name AS label, CASE WHEN email_key = $2 THEN 'email' ELSE 'phone' END AS match_kind FROM vendre.contacts WHERE workspace_id = $1 AND archived_at IS NULL AND (email_key = $2 OR phone_key = $3) AND ($4::bigint IS NULL OR id <> $4::bigint) ORDER BY id LIMIT 20",
     [email, phone, candidate.excludeId ?? null],
   );
@@ -71,6 +72,7 @@ export async function findOrganizationDuplicates(ctx: WorkspaceContext, candidat
   const name = nameKey(candidate.name);
   if (!domain && !name) return [];
   const rows = await scopedQuery<{ id: string; label: string; match_kind: MatchKind }>(
+    ctx,
     "SELECT id, name AS label, CASE WHEN domain = $2 THEN 'domain' ELSE 'name' END AS match_kind FROM vendre.organizations WHERE workspace_id = $1 AND archived_at IS NULL AND (domain = $2 OR name_key = $3) AND ($4::bigint IS NULL OR id <> $4::bigint) ORDER BY id LIMIT 20",
     [domain, name, candidate.excludeId ?? null],
   );
@@ -113,11 +115,12 @@ const ENTITY_TABLES: Record<DuplicateEntity, string> = { organization: "vendre.o
 // Stores the warnings for a record of the caller's workspace in vendre.duplicate_warnings and returns
 // how many were new. It never touches the records themselves.
 export async function recordCrossWorkspaceWarnings(ctx: WorkspaceContext, entity: DuplicateEntity, entityId: number, candidate: ContactCandidate & OrganizationCandidate): Promise<number> {
-  const own = await scopedQuery("SELECT id FROM " + ENTITY_TABLES[entity] + " WHERE workspace_id = $1 AND id = $2", [entityId]);
+  const own = await scopedQuery(ctx, "SELECT id FROM " + ENTITY_TABLES[entity] + " WHERE workspace_id = $1 AND id = $2", [entityId]);
   if (own.length === 0) throw new WorkspaceAccessError("not_found", 404);
   let saved = 0;
   for (const r of await crossWorkspaceRows(ctx, entity, candidate)) {
     const inserted = await scopedQuery(
+      ctx,
       "INSERT INTO vendre.duplicate_warnings (workspace_id, entity_type, entity_id, other_workspace_id, other_entity_id, match_kind) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING RETURNING id",
       [entity, entityId, r.workspace_id, Number(r.id), r.match_kind],
     );
