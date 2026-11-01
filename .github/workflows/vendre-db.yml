@@ -1,0 +1,57 @@
+name: VENDRE DB
+
+# VENDRE-MW-02: applies every migration to a throwaway Postgres in the runner and runs the
+# workspace checks. It never connects to Neon or any live database and uses no repository secret.
+on:
+  push:
+    branches: ["vendre-*"]
+  pull_request:
+    paths: ["db/**", "lib/vendre/**", "tests/vendre*", ".github/workflows/vendre-db.yml"]
+
+jobs:
+  migrations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-throwaway
+          POSTGRES_DB: vendre_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: ci-throwaway
+      PGDATABASE: vendre_ci
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply schema.sql and every migration in order
+        run: |
+          psql -v ON_ERROR_STOP=1 -q -f db/schema.sql
+          for f in db/migrations/*.sql; do echo "applying $f"; psql -v ON_ERROR_STOP=1 -q -f "$f"; done
+      - name: Re-apply the VENDRE migrations (must be safe to run twice)
+        run: |
+          for f in db/migrations/013_*.sql db/migrations/014_*.sql; do psql -v ON_ERROR_STOP=1 -q -f "$f"; done
+      - name: Workspace isolation and duplicate checks
+        run: psql -v ON_ERROR_STOP=1 -f tests/vendre_mw02_db_checks.sql
+
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: Unit tests
+        run: npm test
