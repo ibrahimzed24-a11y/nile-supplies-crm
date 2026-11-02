@@ -5,65 +5,80 @@ declare(strict_types=1);
 namespace Vendre\Crm\Infrastructure\Persistence\Migrations;
 
 use Vendre\Crm\Infrastructure\Persistence\Database;
-use Vendre\Crm\Infrastructure\Persistence\Migrations\Migration;
 
 /**
- * Runs versioned SQL migrations and tracks them in a migrations table.
- *
- * Katteb: when porting to WordPress, keep the migration .sql files and
- * run them via $wpdb on activation; record the version in a wp_options
- * or custom table instead of vendre_migrations.
+ * Engine runner: applies the versioned .sql migrations through the plain PDO
+ * Database (standalone app and tests) and tracks them in vendre_migrations.
+ * The WordPress plugin does not use it; it runs WpMigrationRunner on
+ * activation. Both split files with SqlStatementSplitter.
  */
 class MigrationRunner
 {
-    public function __construct(private Database $db, private string $migrationsDir)
+    public function __construct(protected Database $db, protected string $migrationsDir)
     {
     }
 
     /**
-     * Ensure the migrations tracking table exists and run pending migrations.
+     * Ensure the migrations tracking table exists and run pending migrations
+     * in version order. A migration is recorded only after all its
+     * statements ran; a failure names the file and the statement.
+     *
+     * @return list<string> versions applied in this run
      */
     public function run(): array
     {
         $this->ensureTrackingTable();
 
         $applied = $this->appliedMigrations();
-        $files = $this->migrationFiles();
         $ran = [];
 
-        foreach ($files as $file) {
+        foreach ($this->migrationFiles() as $file) {
             $version = $this->versionFromFile($file);
             if (in_array($version, $applied, true)) {
                 continue;
             }
+            $name = basename($file);
             $sql = file_get_contents($file);
             if ($sql === false) {
-                throw new \RuntimeException(sprintf('Cannot read migration file: %s', $file));
+                throw new \RuntimeException(sprintf('Cannot read migration file: %s', $name));
             }
-            // Split on semicolons, ignore empty.
-            $statements = array_map('trim', preg_split('/;\s*[\r\n]+/', $sql));
-            $this->db->beginTransaction();
             try {
-                foreach ($statements as $stmt) {
-                    if ($stmt === '' || str_starts_with($stmt, '--')) {
-                        continue;
-                    }
-                    // Remove trailing comment lines
-                    $stmt = preg_replace('/\s*--.*$/', '', $stmt);
-                    if (trim($stmt) === '') {
-                        continue;
-                    }
+                $statements = SqlStatementSplitter::split($sql);
+            } catch (\InvalidArgumentException $e) {
+                throw new \RuntimeException(sprintf('Migration %s (%s) cannot be parsed: %s', $version, $name, $e->getMessage()), 0, $e);
+            }
+            if ($statements === []) {
+                throw new \RuntimeException(sprintf('Migration %s (%s) contains no executable statements.', $version, $name));
+            }
+
+            $this->db->beginTransaction();
+            $index = 0;
+            try {
+                foreach ($statements as $index => $stmt) {
                     $this->db->execute($stmt);
                 }
                 $this->db->execute(
                     'INSERT INTO `vendre_migrations` (`version`, `migration`, `batch`) VALUES (?, ?, ?)',
-                    [$version, basename($file), 1]
+                    [$version, $name, 1]
                 );
-                $this->db->commit();
+                // MySQL DDL commits implicitly; only commit what is still open.
+                if ($this->db->getPdo()->inTransaction()) {
+                    $this->db->commit();
+                }
                 $ran[] = $version;
             } catch (\Throwable $e) {
-                $this->db->rollBack();
-                throw new \RuntimeException(sprintf('Migration %s failed: %s', $version, $e->getMessage()), (int) $e->getCode(), $e);
+                if ($this->db->getPdo()->inTransaction()) {
+                    $this->db->rollBack();
+                }
+                throw new \RuntimeException(sprintf(
+                    'Migration %s (%s) failed at statement %d of %d: %s. Statement: %s',
+                    $version,
+                    $name,
+                    $index + 1,
+                    count($statements),
+                    $e->getMessage(),
+                    self::excerpt($statements[$index])
+                ), 0, $e);
             }
         }
 
@@ -81,10 +96,7 @@ class MigrationRunner
      */
     private function migrationFiles(): array
     {
-        $files = [];
-        foreach (glob($this->migrationsDir . '/*.sql') as $file) {
-            $files[] = $file;
-        }
+        $files = glob($this->migrationsDir . '/*.sql') ?: [];
         sort($files);
         return $files;
     }
@@ -98,7 +110,13 @@ class MigrationRunner
         return $name;
     }
 
-    private function ensureTrackingTable(): void
+    private static function excerpt(string $stmt): string
+    {
+        $flat = (string) preg_replace('/\s+/', ' ', $stmt);
+        return strlen($flat) > 160 ? substr($flat, 0, 160) . '...' : $flat;
+    }
+
+    protected function ensureTrackingTable(): void
     {
         $this->db->execute(<<<'SQL'
 CREATE TABLE IF NOT EXISTS `vendre_migrations` (
