@@ -1,0 +1,14 @@
+# Private VENDRE staging (development only): WordPress + the vendre-crm plugin from this branch.
+FROM dunglas/frankenphp:1-php8.3-alpine
+RUN install-php-extensions mysqli pdo_mysql zip intl exif gd opcache
+RUN cp "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"
+WORKDIR /app
+ADD https://wordpress.org/latest.tar.gz /tmp/wordpress.tar.gz
+RUN mkdir -p /app/public && tar -xzf /tmp/wordpress.tar.gz -C /app/public --strip-components=1 && rm /tmp/wordpress.tar.gz
+COPY plugins/vendre-crm /app/public/wp-content/plugins/vendre-crm
+COPY staging/wp-config.txt /app/public/wp-config.php
+RUN mkdir -p /app/public/wp-content/mu-plugins
+COPY staging/vendre-staging.txt /app/public/wp-content/mu-plugins/vendre-staging.php
+COPY staging/Caddyfile.txt /etc/caddy/Caddyfile
+ENV PORT=80
+CMD ["frankenphp", "run", "--config", "/etc/caddy/Caddyfile"]
