@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Vendre\Crm\Infrastructure\WordPress;
 
+use Vendre\Crm\Infrastructure\Persistence\Migrations\SqlStatementSplitter;
+
 /**
  * Runs the engine's .sql migrations through $wpdb (via WpDatabase) and records
  * them in {$wpdb->prefix}vendre_migrations. Stops at the first failure.
@@ -40,17 +42,19 @@ class WpMigrationRunner
             if ($sql === false) {
                 throw new \RuntimeException('Cannot read migration file: ' . basename($file));
             }
-            foreach (preg_split('/;\s*[\r\n]+/', $sql) ?: [] as $statement) {
-                // Drop comment lines; a statement that starts with a comment is still run.
-                $statement = trim((string) preg_replace('/^\s*--.*$/m', '', $statement));
-                $statement = rtrim($statement, "; \t\r\n");
-                if ($statement === '') {
-                    continue;
-                }
+            try {
+                $statements = SqlStatementSplitter::split($sql);
+            } catch (\InvalidArgumentException $e) {
+                throw new \RuntimeException(sprintf('Migration %s cannot be parsed: %s', $version, $e->getMessage()), 0, $e);
+            }
+            if ($statements === []) {
+                throw new \RuntimeException(sprintf('Migration %s contains no executable statements.', $version));
+            }
+            foreach ($statements as $n => $statement) {
                 try {
                     $this->db->execute($statement);
                 } catch (\Throwable $e) {
-                    throw new \RuntimeException(sprintf('Migration %s failed: %s', $version, $e->getMessage()), 0, $e);
+                    throw new \RuntimeException(sprintf('Migration %s failed at statement %d of %d: %s', $version, $n + 1, count($statements), $e->getMessage()), 0, $e);
                 }
             }
             $this->db->execute(
