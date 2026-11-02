@@ -1,0 +1,108 @@
+<?php
+/**
+ * Plugin Name: VENDRE CRM
+ * Description: VENDRE CRM engine for WordPress (workspaces: VENDRE Sales, Agency Sales).
+ * Version: 0.1.0
+ * Requires at least: 6.4
+ * Requires PHP: 8.2
+ * Text Domain: vendre-crm
+ */
+
+declare(strict_types=1);
+
+use Vendre\Crm\Infrastructure\WordPress\Roles;
+use Vendre\Crm\Infrastructure\WordPress\WpAuthRepository;
+use Vendre\Crm\Infrastructure\WordPress\WpDatabase;
+use Vendre\Crm\Infrastructure\WordPress\WpMigrationRunner;
+use Vendre\Crm\Infrastructure\WordPress\WpPermissionRepository;
+use Vendre\Crm\Infrastructure\WordPress\WpSession;
+
+if (!defined('ABSPATH')) {
+    exit;
+}
+
+define('VENDRE_CRM_DIR', __DIR__);
+
+if (is_file(__DIR__ . '/vendor/autoload.php')) {
+    require_once __DIR__ . '/vendor/autoload.php';
+} else {
+    spl_autoload_register(static function (string $class): void {
+        $prefix = 'Vendre\\Crm\\';
+        if (strncmp($class, $prefix, strlen($prefix)) !== 0) {
+            return;
+        }
+        $file = __DIR__ . '/src/' . str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
+        if (is_file($file)) {
+            require_once $file;
+        }
+    });
+}
+
+function vendre_crm_db(): WpDatabase
+{
+    static $db = null;
+    if ($db === null) {
+        global $wpdb;
+        $db = new WpDatabase($wpdb);
+    }
+    return $db;
+}
+
+register_activation_hook(__FILE__, static function (): void {
+    (new WpMigrationRunner(vendre_crm_db(), __DIR__ . '/src/Infrastructure/Persistence/Migrations'))->run();
+    Roles::install();
+});
+
+// Deactivation keeps every table, role and option.
+register_deactivation_hook(__FILE__, static function (): void {});
+
+add_action('admin_menu', static function (): void {
+    add_menu_page('VENDRE CRM', 'VENDRE CRM', 'vendre_read', 'vendre-crm', 'vendre_crm_render_home', 'dashicons-groups', 26);
+});
+
+add_action('admin_post_vendre_switch_workspace', static function (): void {
+    check_admin_referer('vendre_switch_workspace', '_vendre_nonce');
+    if (!current_user_can('vendre_read')) {
+        wp_die(esc_html__('Not allowed.', 'vendre-crm'), '', ['response' => 403]);
+    }
+    $workspaceId = sanitize_text_field(wp_unslash((string) ($_POST['workspace_id'] ?? '')));
+    try {
+        (new WpSession(new WpPermissionRepository(vendre_crm_db())))->setWorkspaceId($workspaceId);
+    } catch (\DomainException $e) {
+        wp_die(esc_html__('You are not a member of this workspace.', 'vendre-crm'), '', ['response' => 403]);
+    }
+    wp_safe_redirect(admin_url('admin.php?page=vendre-crm'));
+    exit;
+});
+
+function vendre_crm_render_home(): void
+{
+    if (!current_user_can('vendre_read')) {
+        wp_die(esc_html__('Not allowed.', 'vendre-crm'), '', ['response' => 403]);
+    }
+    $db = vendre_crm_db();
+    $auth = new WpAuthRepository($db);
+    $permissions = new WpPermissionRepository($db);
+    $user = $auth->current();
+    if ($user === null) {
+        return;
+    }
+    $auth->syncMirror($user);
+    $active = (new WpSession($permissions))->workspaceId();
+    echo '<div class="wrap"><h1>VENDRE CRM</h1>';
+    $workspaces = $permissions->workspacesFor($user);
+    if ($workspaces === []) {
+        echo '<p>' . esc_html__('You are not a member of any workspace yet.', 'vendre-crm') . '</p></div>';
+        return;
+    }
+    echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
+    echo '<input type="hidden" name="action" value="vendre_switch_workspace">';
+    wp_nonce_field('vendre_switch_workspace', '_vendre_nonce');
+    echo '<select name="workspace_id">';
+    foreach ($workspaces as $ws) {
+        printf('<option value="%s"%s>%s</option>', esc_attr($ws->id), selected($ws->id, $active, false), esc_html($ws->name));
+    }
+    echo '</select> ';
+    submit_button(__('Switch workspace', 'vendre-crm'), 'secondary', 'submit', false);
+    echo '</form></div>';
+}
