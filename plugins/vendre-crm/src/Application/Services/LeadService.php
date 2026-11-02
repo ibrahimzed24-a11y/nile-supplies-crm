@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Vendre\Crm\Application\Services;
 
 use Vendre\Crm\Application\DTOs\LeadData;
+use Vendre\Crm\Domain\Entities\Deal;
 use Vendre\Crm\Domain\Entities\Lead;
 use Vendre\Crm\Domain\RepositoryInterfaces\AuditLogRepositoryInterface;
 use Vendre\Crm\Domain\RepositoryInterfaces\DealRepositoryInterface;
 use Vendre\Crm\Domain\RepositoryInterfaces\LeadRepositoryInterface;
+use Vendre\Crm\Infrastructure\Persistence\CrossWorkspaceAccessException;
 
 /**
  * Business logic for leads, including conversion into deals.
@@ -172,9 +174,21 @@ class LeadService
     }
 
     /**
-     * Convert a qualified lead into a deal.
-     * Preserves lead history: lead remains with qualification_status='converted'
-     * and converted_deal_id pointing to the new deal.
+     * Convert a lead into a deal. Enforced here, not only in a form handler:
+     * - $userId is the authenticated user and must be an active member of
+     *   $workspaceId; without one, or for a non-member, nothing is written.
+     * - The deal's created_by and updated_by are $userId. owner_id, created_by,
+     *   updated_by and workspace_id in $dealData are ignored.
+     * - Owner rule: the deal keeps the lead's owner while that owner is still an
+     *   active member of the workspace; otherwise the acting user owns it.
+     *   Conversion never assigns a deal to anyone else.
+     * - The pipeline stage is required. Stage, organization, contact and lead must
+     *   be in $workspaceId and the contact must fit the organization (checked by
+     *   the repositories). The deal is saved before the lead is touched, so a
+     *   refused conversion leaves the lead as it was.
+     *
+     * @param array<string, mixed> $dealData
+     * @return array{lead: Lead, deal: Deal}
      */
     public function convertToDeal(
         string $workspaceId,
@@ -183,6 +197,9 @@ class LeadService
         ?string $userId = null,
         ?string $ip = null
     ): array {
+        if ($userId === null || $userId === '' || !$this->leadRepo->isActiveMember($workspaceId, $userId)) {
+            throw new CrossWorkspaceAccessException('You are not a member of this workspace.');
+        }
         $lead = $this->getLead($workspaceId, $leadId);
         if ($lead === null) {
             throw new \DomainException('Lead not found or not accessible.');
@@ -193,64 +210,49 @@ class LeadService
 
         $oldLead = $this->entityToArray($lead);
 
-        // Mark the lead as converted (history preserved).
-        $convertedLead = new Lead(
-            $lead->id,
-            $lead->workspaceId,
-            $lead->organizationId,
-            $lead->contactId,
-            $lead->name,
-            $lead->industry,
-            $lead->country,
-            $lead->website,
-            $lead->email,
-            $lead->phone,
-            $lead->leadSource,
-            'converted',
-            $lead->leadPriority,
-            $lead->leadScore,
-            $lead->researchNotes,
-            $lead->verificationStatus,
-            $lead->evidenceReferences,
-            $lead->nextAction,
-            $lead->ownerId,
-            null, // converted_deal_id filled below
-            $lead->createdBy,
-            $userId,
-            $lead->createdAt,
-            new \DateTimeImmutable(),
-        );
-        $this->leadRepo->save($convertedLead);
+        $stageId = self::text($dealData, 'pipeline_stage_id');
+        if ($stageId === null) {
+            throw new \InvalidArgumentException('Pipeline stage is required.');
+        }
+        $value = (float) (is_numeric($dealData['value'] ?? null) ? $dealData['value'] : 0);
+        $probability = (int) (is_numeric($dealData['probability'] ?? null) ? $dealData['probability'] : 0);
+        if ($value < 0) {
+            throw new \InvalidArgumentException('Deal value must be non-negative.');
+        }
+        if ($probability < 0 || $probability > 100) {
+            throw new \InvalidArgumentException('Probability must be between 0 and 100.');
+        }
+        $closeDate = self::text($dealData, 'expected_close_date');
+        $followUp = self::text($dealData, 'next_follow_up');
 
-        // Create the deal.
-        $deal = new \Vendre\Crm\Domain\Entities\Deal(
+        $ownerId = $lead->ownerId !== null && $lead->ownerId !== '' && $this->leadRepo->isActiveMember($workspaceId, $lead->ownerId)
+            ? $lead->ownerId
+            : $userId;
+
+        $deal = new Deal(
             null,
             $workspaceId,
-            $dealData['pipeline_stage_id'] ?? '',
+            $stageId,
             $lead->organizationId,
             $lead->contactId,
             $lead->id,
-            $dealData['name'] ?? $lead->name,
-            (float) ($dealData['value'] ?? 0.0),
-            $dealData['currency'] ?? 'USD',
-            isset($dealData['expected_close_date']) && $dealData['expected_close_date'] !== ''
-                ? new \DateTimeImmutable($dealData['expected_close_date'])
-                : null,
-            (int) ($dealData['probability'] ?? 0),
-            $dealData['lost_reason'] ?? null,
-            isset($dealData['next_follow_up']) && $dealData['next_follow_up'] !== ''
-                ? new \DateTimeImmutable($dealData['next_follow_up'])
-                : null,
-            $dealData['notes'] ?? null,
-            $dealData['owner_id'] ?? $lead->ownerId,
+            self::text($dealData, 'name') ?? $lead->name,
+            $value,
+            self::text($dealData, 'currency') ?? 'USD',
+            $closeDate !== null ? new \DateTimeImmutable($closeDate) : null,
+            $probability,
+            self::text($dealData, 'lost_reason'),
+            $followUp !== null ? new \DateTimeImmutable($followUp) : null,
+            self::text($dealData, 'notes'),
+            $ownerId, // owner rule above; owner_id in $dealData is ignored
             $userId,
             $userId,
             new \DateTimeImmutable(),
         );
-
+        // A refused deal (foreign stage, mismatched contact) throws here, before the lead changes.
         $dealId = $this->dealRepo->save($deal);
 
-        // Update lead to reference the deal.
+        // Mark the lead as converted and link the deal (history preserved).
         $leadWithDeal = new Lead(
             $lead->id,
             $lead->workspaceId,
@@ -332,6 +334,17 @@ class LeadService
             'probability' => $d->probability,
             'owner_id' => $d->ownerId,
         ];
+    }
+
+    /** @param array<string, mixed> $data */
+    private static function text(array $data, string $key): ?string
+    {
+        $v = $data[$key] ?? null;
+        if (!is_string($v)) {
+            return null;
+        }
+        $v = trim($v);
+        return $v === '' ? null : $v;
     }
 
     private function validateLead(LeadData $data): void
