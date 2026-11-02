@@ -7,6 +7,7 @@ namespace Vendre\Crm\Infrastructure\Persistence\Repositories;
 use Vendre\Crm\Domain\Entities\PipelineStage;
 use Vendre\Crm\Domain\RepositoryInterfaces\PipelineStageRepositoryInterface;
 use Vendre\Crm\Infrastructure\Persistence\Database;
+use Vendre\Crm\Infrastructure\Persistence\DeletionBlockedException;
 
 class PipelineStageRepository extends BaseRepository implements PipelineStageRepositoryInterface
 {
@@ -82,5 +83,32 @@ class PipelineStageRepository extends BaseRepository implements PipelineStageRep
         $sql .= ' WHERE `workspace_id` = :workspace_id AND `slug` = :slug LIMIT 1';
         $row = $this->db->queryFirst($sql, $params);
         return $row === null ? null : $this->buildEntity($row);
+    }
+
+    /**
+     * Deals that point at this stage. Counted on the stage id alone, so a legacy deal of
+     * another workspace that still references it also keeps the stage from being deleted.
+     */
+    public function countDeals(string $workspaceId, string $stageId): int
+    {
+        if ($workspaceId === '' || $stageId === '') {
+            return 0;
+        }
+        $row = $this->db->queryFirst('SELECT COUNT(*) AS cnt FROM `deals` WHERE `pipeline_stage_id` = ?', [$stageId]);
+        return (int) ($row['cnt'] ?? 0);
+    }
+
+    /**
+     * A stage that still holds deals is never deleted: the deals would point at nothing.
+     *
+     * @throws DeletionBlockedException
+     */
+    public function deleteInWorkspace(string $workspaceId, string $id): bool
+    {
+        $deals = $this->countDeals($workspaceId, $id);
+        if ($deals > 0) {
+            throw new DeletionBlockedException('This pipeline stage still has deals.', ['deals' => $deals]);
+        }
+        return parent::deleteInWorkspace($workspaceId, $id);
     }
 }
