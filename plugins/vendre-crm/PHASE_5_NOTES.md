@@ -42,5 +42,13 @@
 - `vendre-crm.php`: "Leads" submenu (cap `vendre_read`) and the `admin_post_vendre_lead` handler, same checks as Contacts.
 - Tests: `tests/Integration/LeadsAdminPageTest.php` (17 tests).
 
+## Batch 4: Deals
+- `src/Presentation/Admin/DealsPage.php`: list, create, delete on AdminGuard, same pattern as Leads.
+  - Pipeline stage (required), organization, contact and lead must all be in the session workspace; foreign ids are refused (`invalid_stage`, `invalid_org`, `invalid_contact`, `invalid_lead`).
+  - Value is a non-negative number with up to 2 decimals, currency is 3 letters, probability 0-100, expected close date a real YYYY-MM-DD date.
+  - When the workspace has no pipeline stages, the create form is not shown.
+- `vendre-crm.php`: "Deals" submenu (cap `vendre_read`) and the `admin_post_vendre_deal` handler, same checks as Leads.
+- Tests: `tests/Integration/DealsAdminPageTest.php` (13 tests).
+
 ## Not yet done (next batches)
-Screens for Deals, Pipeline, Activities, Tasks, Research, Duplicates, Search, CSV import and Reports, each built on AdminGuard in the same pattern.
+Screens for Pipeline, Activities, Tasks, Research, Duplicates, Search, CSV import and Reports, each built on AdminGuard in the same pattern.
