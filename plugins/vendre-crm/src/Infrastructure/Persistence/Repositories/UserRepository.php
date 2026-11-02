@@ -11,6 +11,7 @@ use Vendre\Crm\Infrastructure\Persistence\Database;
 class UserRepository extends BaseRepository implements AuthRepositoryInterface
 {
     protected string $table = 'users';
+    protected bool $workspaceScoped = false;
     protected string $entityClass = User::class;
     /** @var list<string> */
     protected array $columns = [

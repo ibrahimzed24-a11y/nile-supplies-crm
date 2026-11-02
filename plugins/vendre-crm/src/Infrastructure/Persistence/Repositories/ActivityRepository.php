@@ -73,21 +73,21 @@ class ActivityRepository extends BaseRepository implements ActivityRepositoryInt
         return (int) ($row['cnt'] ?? 0);
     }
 
-    public function findByRelated(string $relatedType, string $relatedId, int $page = 1, int $perPage = 25): array
+    public function findByRelated(string $workspaceId, string $relatedType, string $relatedId, int $page = 1, int $perPage = 25): array
     {
-        $params = [':related_type' => $relatedType, ':related_id' => $relatedId];
+        $params = [':workspace_id' => $workspaceId, ':related_type' => $relatedType, ':related_id' => $relatedId];
         $sql = 'SELECT ' . $this->selectColumns() . ' FROM `' . $this->table . '`';
-        $sql .= ' WHERE `related_type` = :related_type AND `related_id` = :related_id';
+        $sql .= ' WHERE `workspace_id` = :workspace_id AND `related_type` = :related_type AND `related_id` = :related_id';
         $sql .= ' ORDER BY `date_time` DESC';
         $sql = $this->applyPagination($sql, $page, $perPage);
         return $this->fetchAll($sql, $params);
     }
 
-    public function findByOwner(string $ownerId, int $page = 1, int $perPage = 25): array
+    public function findByOwner(string $workspaceId, string $ownerId, int $page = 1, int $perPage = 25): array
     {
-        $params = [':owner_id' => $ownerId];
+        $params = [':workspace_id' => $workspaceId, ':owner_id' => $ownerId];
         $sql = 'SELECT ' . $this->selectColumns() . ' FROM `' . $this->table . '`';
-        $sql .= ' WHERE `owner_id` = :owner_id';
+        $sql .= ' WHERE `workspace_id` = :workspace_id AND `owner_id` = :owner_id';
         $sql .= ' ORDER BY `date_time` DESC';
         $sql = $this->applyPagination($sql, $page, $perPage);
         return $this->fetchAll($sql, $params);

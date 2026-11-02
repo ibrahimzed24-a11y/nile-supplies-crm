@@ -69,11 +69,11 @@ class NoteRepository extends BaseRepository implements NoteRepositoryInterface
         return (int) ($row['cnt'] ?? 0);
     }
 
-    public function findByRelated(string $relatedType, string $relatedId): array
+    public function findByRelated(string $workspaceId, string $relatedType, string $relatedId): array
     {
-        $params = [':related_type' => $relatedType, ':related_id' => $relatedId];
+        $params = [':workspace_id' => $workspaceId, ':related_type' => $relatedType, ':related_id' => $relatedId];
         $sql = 'SELECT ' . $this->selectColumns() . ' FROM `' . $this->table . '`';
-        $sql .= ' WHERE `related_type` = :related_type AND `related_id` = :related_id';
+        $sql .= ' WHERE `workspace_id` = :workspace_id AND `related_type` = :related_type AND `related_id` = :related_id';
         $sql .= ' ORDER BY `created_at` DESC';
         return $this->fetchAll($sql, $params);
     }

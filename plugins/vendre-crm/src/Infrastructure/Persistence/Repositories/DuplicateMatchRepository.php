@@ -81,11 +81,11 @@ class DuplicateMatchRepository extends BaseRepository implements DuplicateMatchR
         return $this->findByWorkspace($workspaceId, ['status' => 'pending']);
     }
 
-    public function findByEntity(string $entityType, string $entityId): array
+    public function findByEntity(string $workspaceId, string $entityType, string $entityId): array
     {
-        $params = [':entity_type' => $entityType, ':entity_id' => $entityId];
+        $params = [':workspace_id' => $workspaceId, ':entity_type' => $entityType, ':entity_id' => $entityId];
         $sql = 'SELECT ' . $this->selectColumns() . ' FROM `' . $this->table . '`';
-        $sql .= ' WHERE `entity_type` = :entity_type AND `entity_id` = :entity_id';
+        $sql .= ' WHERE `workspace_id` = :workspace_id AND `entity_type` = :entity_type AND `entity_id` = :entity_id';
         $sql .= ' ORDER BY `created_at` DESC';
         return $this->fetchAll($sql, $params);
     }

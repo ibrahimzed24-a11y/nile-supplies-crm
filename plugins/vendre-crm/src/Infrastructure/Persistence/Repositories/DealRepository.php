@@ -19,6 +19,8 @@ class DealRepository extends BaseRepository implements DealRepositoryInterface
         'lost_reason', 'next_follow_up', 'notes', 'owner_id', 'created_by',
         'updated_by', 'created_at', 'updated_at',
     ];
+    /** @var array<string, string> */
+    protected array $workspaceReferences = ['pipeline_stage_id' => 'pipeline_stages', 'organization_id' => 'organizations', 'contact_id' => 'contacts', 'lead_id' => 'leads'];
 
     protected function buildEntity(array $row): object
     {
@@ -91,21 +93,21 @@ class DealRepository extends BaseRepository implements DealRepositoryInterface
         return (int) ($row['cnt'] ?? 0);
     }
 
-    public function findByStage(string $stageId, int $page = 1, int $perPage = 25): array
+    public function findByStage(string $workspaceId, string $stageId, int $page = 1, int $perPage = 25): array
     {
-        $params = [':pipeline_stage_id' => $stageId];
+        $params = [':workspace_id' => $workspaceId, ':pipeline_stage_id' => $stageId];
         $sql = 'SELECT ' . $this->selectColumns() . ' FROM `' . $this->table . '`';
-        $sql .= ' WHERE `pipeline_stage_id` = :pipeline_stage_id';
+        $sql .= ' WHERE `workspace_id` = :workspace_id AND `pipeline_stage_id` = :pipeline_stage_id';
         $sql .= ' ORDER BY `created_at` DESC';
         $sql = $this->applyPagination($sql, $page, $perPage);
         return $this->fetchAll($sql, $params);
     }
 
-    public function findByOwner(string $ownerId, int $page = 1, int $perPage = 25): array
+    public function findByOwner(string $workspaceId, string $ownerId, int $page = 1, int $perPage = 25): array
     {
-        $params = [':owner_id' => $ownerId];
+        $params = [':workspace_id' => $workspaceId, ':owner_id' => $ownerId];
         $sql = 'SELECT ' . $this->selectColumns() . ' FROM `' . $this->table . '`';
-        $sql .= ' WHERE `owner_id` = :owner_id';
+        $sql .= ' WHERE `workspace_id` = :workspace_id AND `owner_id` = :owner_id';
         $sql .= ' ORDER BY `created_at` DESC';
         $sql = $this->applyPagination($sql, $page, $perPage);
         return $this->fetchAll($sql, $params);

@@ -20,6 +20,8 @@ class LeadRepository extends BaseRepository implements LeadRepositoryInterface
         'evidence_references', 'next_action', 'owner_id', 'converted_deal_id',
         'created_by', 'updated_by', 'created_at', 'updated_at',
     ];
+    /** @var array<string, string> */
+    protected array $workspaceReferences = ['organization_id' => 'organizations', 'contact_id' => 'contacts', 'converted_deal_id' => 'deals'];
 
     protected function buildEntity(array $row): object
     {
@@ -124,11 +126,11 @@ class LeadRepository extends BaseRepository implements LeadRepositoryInterface
         return $this->fetchAll($sql, $params);
     }
 
-    public function findByOwner(string $ownerId, int $page = 1, int $perPage = 25): array
+    public function findByOwner(string $workspaceId, string $ownerId, int $page = 1, int $perPage = 25): array
     {
-        $params = [':owner_id' => $ownerId];
+        $params = [':workspace_id' => $workspaceId, ':owner_id' => $ownerId];
         $sql = 'SELECT ' . $this->selectColumns() . ' FROM `' . $this->table . '`';
-        $sql .= ' WHERE `owner_id` = :owner_id';
+        $sql .= ' WHERE `workspace_id` = :workspace_id AND `owner_id` = :owner_id';
         $sql .= ' ORDER BY `created_at` DESC';
         $sql = $this->applyPagination($sql, $page, $perPage);
         return $this->fetchAll($sql, $params);

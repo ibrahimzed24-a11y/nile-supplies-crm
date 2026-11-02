@@ -5,13 +5,17 @@ declare(strict_types=1);
 namespace Vendre\Crm\Infrastructure\Persistence\Repositories;
 
 use Vendre\Crm\Domain\RepositoryInterfaces\CrudRepositoryInterface;
+use Vendre\Crm\Infrastructure\Persistence\CrossWorkspaceAccessException;
 use Vendre\Crm\Infrastructure\Persistence\Database;
 
 /**
  * Base PDO repository.
  *
- * Subclasses define $table, $entityClass, and $columns. Workspace
- * isolation is enforced by always scoping queries with workspace_id.
+ * Subclasses define $table, $entityClass, and $columns. Workspace isolation
+ * is enforced here, in the data-access layer: on a workspace-scoped table
+ * every read, update and delete by id also matches workspace_id, linked ids
+ * must belong to the same workspace, and the unscoped findById()/delete()
+ * refuse to run.
  *
  * Katteb: WordPress port can replace PDO calls with $wpdb while keeping
  * the same method signatures and workspace filtering.
@@ -23,6 +27,13 @@ abstract class BaseRepository implements CrudRepositoryInterface
     /** @var list<string> */
     protected array $columns = [];
     protected string $idColumn = 'id';
+    /** False only for global tables without a workspace_id column (users). */
+    protected bool $workspaceScoped = true;
+    /**
+     * Foreign key columns that must point at a row of the same workspace.
+     * @var array<string, string> column => referenced table
+     */
+    protected array $workspaceReferences = [];
 
     public function __construct(protected Database $db) {}
 
@@ -37,8 +48,13 @@ abstract class BaseRepository implements CrudRepositoryInterface
      */
     abstract protected function entityToValues(object $entity): array;
 
+    /**
+     * Unscoped lookup by id, for global tables only. A workspace-scoped
+     * repository refuses it: use findInWorkspace().
+     */
     public function findById(string $id): ?object
     {
+        $this->assertUnscopedAllowed('findById');
         $sql = sprintf(
             'SELECT %s FROM `%s` WHERE `%s` = ? LIMIT 1',
             $this->selectColumns(),
@@ -49,31 +65,116 @@ abstract class BaseRepository implements CrudRepositoryInterface
         return $row === null ? null : $this->buildEntity($row);
     }
 
+    /**
+     * Find a record by id only if it belongs to $workspaceId.
+     */
+    public function findInWorkspace(string $workspaceId, string $id): ?object
+    {
+        $this->assertScoped();
+        if ($workspaceId === '' || $id === '') {
+            return null;
+        }
+        $sql = sprintf(
+            'SELECT %s FROM `%s` WHERE `%s` = ? AND `workspace_id` = ? LIMIT 1',
+            $this->selectColumns(),
+            $this->table,
+            $this->idColumn
+        );
+        $row = $this->db->queryFirst($sql, [$id, $workspaceId]);
+        return $row === null ? null : $this->buildEntity($row);
+    }
+
     public function save(object $entity): string
     {
         $id = $entity->id ?? null;
-        if ($id !== null && $this->exists($id)) {
-            $this->update($entity, $id);
+        if (!$this->workspaceScoped) {
+            if ($id !== null && $this->exists($id)) {
+                $this->update($entity, $id);
+                return $id;
+            }
+            $id ??= $this->generateId();
+            $this->insert($entity, $id);
             return $id;
         }
-        if ($id === null) {
+
+        $values = $this->entityToValues($entity);
+        $workspaceId = (string) ($values['workspace_id'] ?? '');
+        if ($workspaceId === '') {
+            throw new CrossWorkspaceAccessException('A workspace is required to save this record.');
+        }
+        $this->assertReferencesInWorkspace($values, $workspaceId);
+
+        if ($id !== null) {
+            $owner = $this->workspaceOf($id);
+            if ($owner !== null) {
+                if ($owner !== $workspaceId) {
+                    throw new CrossWorkspaceAccessException();
+                }
+                $this->update($entity, $id);
+                return $id;
+            }
+        } else {
             $id = $this->generateId();
-            // readonly entities: we set via reflection-free approach below
         }
         $this->insert($entity, $id);
         return $id;
     }
 
+    /**
+     * Unscoped delete, for global tables only. A workspace-scoped repository
+     * refuses it: use deleteInWorkspace().
+     */
     public function delete(string $id): bool
     {
+        $this->assertUnscopedAllowed('delete');
         $sql = sprintf('DELETE FROM `%s` WHERE `%s` = ?', $this->table, $this->idColumn);
         return $this->db->execute($sql, [$id]) > 0;
+    }
+
+    /**
+     * Delete a record only if it belongs to $workspaceId.
+     */
+    public function deleteInWorkspace(string $workspaceId, string $id): bool
+    {
+        $this->assertScoped();
+        if ($workspaceId === '' || $id === '') {
+            return false;
+        }
+        $sql = sprintf('DELETE FROM `%s` WHERE `%s` = ? AND `workspace_id` = ?', $this->table, $this->idColumn);
+        return $this->db->execute($sql, [$id, $workspaceId]) > 0;
     }
 
     protected function exists(string $id): bool
     {
         $sql = sprintf('SELECT 1 FROM `%s` WHERE `%s` = ? LIMIT 1', $this->table, $this->idColumn);
         return $this->db->queryFirst($sql, [$id]) !== null;
+    }
+
+    /**
+     * Workspace that owns $id, or null when the id does not exist.
+     */
+    protected function workspaceOf(string $id): ?string
+    {
+        $sql = sprintf('SELECT `workspace_id` FROM `%s` WHERE `%s` = ? LIMIT 1', $this->table, $this->idColumn);
+        $row = $this->db->queryFirst($sql, [$id]);
+        return $row === null ? null : (string) $row['workspace_id'];
+    }
+
+    /**
+     * @param array<string, mixed> $values
+     */
+    protected function assertReferencesInWorkspace(array $values, string $workspaceId): void
+    {
+        foreach ($this->workspaceReferences as $column => $table) {
+            $ref = $values[$column] ?? null;
+            if ($ref === null || $ref === '') {
+                continue;
+            }
+            $sql = sprintf('SELECT 1 FROM `%s` WHERE `id` = ? AND `workspace_id` = ? LIMIT 1', $table);
+            if ($this->db->queryFirst($sql, [(string) $ref, $workspaceId]) === null) {
+                throw new CrossWorkspaceAccessException('A linked record does not belong to this workspace.');
+            }
+        }
     }
 
     /**
@@ -107,11 +208,16 @@ abstract class BaseRepository implements CrudRepositoryInterface
             $params[] = $val;
         }
         $params[] = $id;
+        $where = sprintf('`%s` = ?', $this->idColumn);
+        if ($this->workspaceScoped) {
+            $where .= ' AND `workspace_id` = ?';
+            $params[] = (string) ($values['workspace_id'] ?? '');
+        }
         $sql = sprintf(
-            'UPDATE `%s` SET %s WHERE `%s` = ?',
+            'UPDATE `%s` SET %s WHERE %s',
             $this->table,
             implode(', ', $sets),
-            $this->idColumn
+            $where
         );
         $this->db->execute($sql, $params);
     }
@@ -178,5 +284,19 @@ abstract class BaseRepository implements CrudRepositoryInterface
             mt_rand(0, 0x3fff) | 0x8000,
             mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff)
         );
+    }
+
+    private function assertScoped(): void
+    {
+        if (!$this->workspaceScoped) {
+            throw new \LogicException(sprintf('Table %s is not workspace-scoped.', $this->table));
+        }
+    }
+
+    private function assertUnscopedAllowed(string $method): void
+    {
+        if ($this->workspaceScoped) {
+            throw new \LogicException(sprintf('%s::%s() is unscoped; use the workspace-scoped method.', static::class, $method));
+        }
     }
 }

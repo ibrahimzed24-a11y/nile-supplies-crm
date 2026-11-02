@@ -118,11 +118,11 @@ class TaskRepository extends BaseRepository implements TaskRepositoryInterface
         return $this->findByWorkspace($workspaceId, ['status' => 'completed'], $page, $perPage);
     }
 
-    public function findByOwner(string $ownerId, int $page = 1, int $perPage = 25): array
+    public function findByOwner(string $workspaceId, string $ownerId, int $page = 1, int $perPage = 25): array
     {
-        $params = [':owner_id' => $ownerId];
+        $params = [':workspace_id' => $workspaceId, ':owner_id' => $ownerId];
         $sql = 'SELECT ' . $this->selectColumns() . ' FROM `' . $this->table . '`';
-        $sql .= ' WHERE `owner_id` = :owner_id';
+        $sql .= ' WHERE `workspace_id` = :workspace_id AND `owner_id` = :owner_id';
         $sql .= ' ORDER BY `due_date` ASC';
         $sql = $this->applyPagination($sql, $page, $perPage);
         return $this->fetchAll($sql, $params);

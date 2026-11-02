@@ -18,6 +18,8 @@ class ContactRepository extends BaseRepository implements ContactRepositoryInter
         'job_title', 'email', 'phone', 'whatsapp', 'country', 'linkedin_url',
         'notes', 'tags', 'owner_id', 'created_by', 'updated_by', 'created_at', 'updated_at',
     ];
+    /** @var array<string, string> */
+    protected array $workspaceReferences = ['organization_id' => 'organizations'];
 
     protected function buildEntity(array $row): object
     {
@@ -88,11 +90,11 @@ class ContactRepository extends BaseRepository implements ContactRepositoryInter
         return (int) ($row['cnt'] ?? 0);
     }
 
-    public function findByOrganization(string $organizationId, int $page = 1, int $perPage = 25): array
+    public function findByOrganization(string $workspaceId, string $organizationId, int $page = 1, int $perPage = 25): array
     {
-        $params = [':organization_id' => $organizationId];
+        $params = [':workspace_id' => $workspaceId, ':organization_id' => $organizationId];
         $sql = 'SELECT ' . $this->selectColumns() . ' FROM `' . $this->table . '`';
-        $sql .= ' WHERE `organization_id` = :organization_id';
+        $sql .= ' WHERE `workspace_id` = :workspace_id AND `organization_id` = :organization_id';
         $sql .= ' ORDER BY `last_name` ASC, `first_name` ASC';
         $sql = $this->applyPagination($sql, $page, $perPage);
         return $this->fetchAll($sql, $params);
