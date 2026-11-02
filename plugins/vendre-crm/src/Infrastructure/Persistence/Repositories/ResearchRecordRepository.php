@@ -6,7 +6,9 @@ namespace Vendre\Crm\Infrastructure\Persistence\Repositories;
 
 use Vendre\Crm\Domain\Entities\ResearchRecord;
 use Vendre\Crm\Domain\RepositoryInterfaces\ResearchRecordRepositoryInterface;
+use Vendre\Crm\Infrastructure\Persistence\CrossWorkspaceAccessException;
 use Vendre\Crm\Infrastructure\Persistence\Database;
+use Vendre\Crm\Infrastructure\Persistence\InvalidRelationshipException;
 
 class ResearchRecordRepository extends BaseRepository implements ResearchRecordRepositoryInterface
 {
@@ -19,6 +21,42 @@ class ResearchRecordRepository extends BaseRepository implements ResearchRecordR
         'confidence_level', 'reviewer_id', 'next_verification_date',
         'created_by', 'created_at', 'updated_at',
     ];
+
+    /**
+     * A research record points at one organization, contact, lead or deal of the
+     * same workspace, and its reviewer (if any) is an active member of that workspace,
+     * whoever calls save().
+     *
+     * @param array<string, mixed> $values
+     */
+    protected function assertReferencesInWorkspace(array $values, string $workspaceId): void
+    {
+        parent::assertReferencesInWorkspace($values, $workspaceId);
+        $table = ActivityRepository::RELATED_TABLES[(string) ($values['related_type'] ?? '')] ?? null;
+        if ($table === null) {
+            throw new InvalidRelationshipException('Unknown related record type.');
+        }
+        $relatedId = (string) ($values['related_id'] ?? '');
+        $sql = sprintf('SELECT 1 FROM `%s` WHERE `id` = ? AND `workspace_id` = ? LIMIT 1', $table);
+        if ($relatedId === '' || $this->db->queryFirst($sql, [$relatedId, $workspaceId]) === null) {
+            throw new CrossWorkspaceAccessException('A linked record does not belong to this workspace.');
+        }
+        $reviewer = (string) ($values['reviewer_id'] ?? '');
+        if ($reviewer !== '' && !$this->isActiveMember($workspaceId, $reviewer)) {
+            throw new InvalidRelationshipException('The reviewer is not a member of this workspace.');
+        }
+    }
+
+    public function isActiveMember(string $workspaceId, string $userId): bool
+    {
+        if ($workspaceId === '' || $userId === '') {
+            return false;
+        }
+        return $this->db->queryFirst(
+            'SELECT 1 FROM `workspace_members` wm JOIN `workspaces` w ON w.`id` = wm.`workspace_id` WHERE wm.`workspace_id` = ? AND wm.`user_id` = ? AND w.`is_active` = 1 LIMIT 1',
+            [$workspaceId, $userId]
+        ) !== null;
+    }
 
     protected function buildEntity(array $row): object
     {
