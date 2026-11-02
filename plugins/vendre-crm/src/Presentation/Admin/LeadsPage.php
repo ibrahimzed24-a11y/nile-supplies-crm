@@ -12,6 +12,7 @@ use Vendre\Crm\Domain\Entities\Lead;
 use Vendre\Crm\Domain\Entities\Organization;
 use Vendre\Crm\Domain\Entities\User;
 use Vendre\Crm\Infrastructure\Persistence\CrossWorkspaceAccessException;
+use Vendre\Crm\Infrastructure\Persistence\InvalidRelationshipException;
 
 /**
  * Leads admin screen: list, search, create, delete.
@@ -52,6 +53,7 @@ final class LeadsPage
         'invalid' => 'error',
         'invalid_org' => 'error',
         'invalid_contact' => 'error',
+        'invalid_relation' => 'error',
         'blocked' => 'error',
     ];
 
@@ -75,6 +77,7 @@ final class LeadsPage
             'invalid' => I18n::t('Please check the name, status, email and website (http or https only).'),
             'invalid_org' => I18n::t('The selected organization does not belong to this workspace.'),
             'invalid_contact' => I18n::t('The selected contact does not belong to this workspace.'),
+            'invalid_relation' => I18n::t('The selected contact does not belong to the selected organization.'),
             'blocked' => I18n::t('A converted lead cannot be deleted.'),
             default => '',
         };
@@ -254,13 +257,26 @@ final class LeadsPage
             if ($raw['organization_id'] !== null && $this->organizations->getOrganization($ws->id, $raw['organization_id']) === null) {
                 return 'invalid_org';
             }
-            if ($raw['contact_id'] !== null && $this->contacts->getContact($ws->id, $raw['contact_id']) === null) {
-                return 'invalid_contact';
+            $contact = null;
+            if ($raw['contact_id'] !== null) {
+                $contact = $this->contacts->getContact($ws->id, $raw['contact_id']);
+                if ($contact === null) {
+                    return 'invalid_contact';
+                }
             }
+            // Both set: the contact must belong to that organization (or to none).
+            if ($contact instanceof Contact && $raw['organization_id'] !== null
+                && $contact->organizationId !== null && $contact->organizationId !== $raw['organization_id']) {
+                return 'invalid_relation';
+            }
+            // Only FIELDS are read, so a posted owner_id, created_by or workspace_id never reaches
+            // the service; the service makes the authenticated user the owner.
             try {
                 $this->service->createLead($ws->id, $raw, $user->id, $ip);
             } catch (CrossWorkspaceAccessException) {
                 return 'invalid';
+            } catch (InvalidRelationshipException) {
+                return 'invalid_relation';
             } catch (\InvalidArgumentException) {
                 return 'invalid';
             }
