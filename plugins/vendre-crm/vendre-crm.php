@@ -10,6 +10,12 @@
 
 declare(strict_types=1);
 
+use Vendre\Crm\Application\Services\OrganizationService;
+use Vendre\Crm\Infrastructure\Persistence\Repositories\AuditLogRepository;
+use Vendre\Crm\Infrastructure\Persistence\Repositories\OrganizationRepository;
+use Vendre\Crm\Presentation\Admin\AccessDeniedException;
+use Vendre\Crm\Presentation\Admin\AdminGuard;
+use Vendre\Crm\Presentation\Admin\OrganizationsPage;
 use Vendre\Crm\Infrastructure\WordPress\Roles;
 use Vendre\Crm\Infrastructure\WordPress\WpAuthRepository;
 use Vendre\Crm\Infrastructure\WordPress\WpDatabase;
@@ -106,3 +112,80 @@ function vendre_crm_render_home(): void
     submit_button(__('Switch workspace', 'vendre-crm'), 'secondary', 'submit', false);
     echo '</form></div>';
 }
+
+/** Reads one plain string from a request array; anything else (arrays, objects) becomes ''. */
+function vendre_crm_request_string(array $source, string $key): string
+{
+    $value = $source[$key] ?? '';
+    return is_string($value) ? sanitize_text_field(wp_unslash($value)) : '';
+}
+
+function vendre_crm_organizations_page(): OrganizationsPage
+{
+    $db = vendre_crm_db();
+    $permissions = new WpPermissionRepository($db);
+    $guard = new AdminGuard($permissions, static fn (string $nonce, string $action): bool => wp_verify_nonce($nonce, $action) !== false);
+    $service = new OrganizationService(new OrganizationRepository($db), new AuditLogRepository($db), new WpSession($permissions));
+    return new OrganizationsPage(
+        $service,
+        $guard,
+        static fn (string $action): string => wp_nonce_field($action, AdminGuard::NONCE_FIELD, true, false),
+        admin_url('admin-post.php'),
+    );
+}
+
+add_action('admin_menu', static function (): void {
+    add_submenu_page('vendre-crm', 'Organizations', 'Organizations', 'vendre_read', OrganizationsPage::SLUG, 'vendre_crm_render_organizations');
+}, 11);
+
+function vendre_crm_render_organizations(): void
+{
+    if (!current_user_can('vendre_read')) {
+        wp_die(esc_html__('Not allowed.', 'vendre-crm'), '', ['response' => 403]);
+    }
+    $auth = new WpAuthRepository(vendre_crm_db());
+    $user = $auth->current();
+    if ($user === null) {
+        wp_die(esc_html__('Not allowed.', 'vendre-crm'), '', ['response' => 403]);
+    }
+    $auth->syncMirror($user);
+    $workspaceId = (new WpSession(new WpPermissionRepository(vendre_crm_db())))->workspaceId();
+    $query = [
+        'paged' => absint(vendre_crm_request_string($_GET, 'paged')),
+        's' => vendre_crm_request_string($_GET, 's'),
+        'vendre_notice' => sanitize_key(vendre_crm_request_string($_GET, 'vendre_notice')),
+    ];
+    try {
+        // OrganizationsPage escapes every value it prints (Html::e).
+        echo vendre_crm_organizations_page()->render($user, $workspaceId, $query); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+    } catch (AccessDeniedException $e) {
+        echo '<div class="wrap"><h1>Organizations</h1><p>'
+            . esc_html__('Choose a workspace you belong to on the VENDRE CRM page first.', 'vendre-crm')
+            . '</p></div>';
+    }
+}
+
+add_action('admin_post_' . OrganizationsPage::POST_ACTION, static function (): void {
+    if (!current_user_can('vendre_read')) {
+        wp_die(esc_html__('Not allowed.', 'vendre-crm'), '', ['response' => 403]);
+    }
+    $auth = new WpAuthRepository(vendre_crm_db());
+    $user = $auth->current();
+    if ($user === null) {
+        wp_die(esc_html__('Not allowed.', 'vendre-crm'), '', ['response' => 403]);
+    }
+    $auth->syncMirror($user);
+    $workspaceId = (new WpSession(new WpPermissionRepository(vendre_crm_db())))->workspaceId();
+    $post = [];
+    foreach (['op', 'id', AdminGuard::NONCE_FIELD, 'name', 'website', 'industry', 'country', 'city', 'business_email', 'phone'] as $key) {
+        $post[$key] = vendre_crm_request_string($_POST, $key);
+    }
+    $ip = vendre_crm_request_string($_SERVER, 'REMOTE_ADDR');
+    try {
+        $notice = vendre_crm_organizations_page()->handle($user, $workspaceId, $post, $ip !== '' ? $ip : null);
+    } catch (AccessDeniedException $e) {
+        wp_die(esc_html__('Not allowed.', 'vendre-crm'), '', ['response' => 403]);
+    }
+    wp_safe_redirect(add_query_arg(['page' => OrganizationsPage::SLUG, 'vendre_notice' => $notice], admin_url('admin.php')));
+    exit;
+});
