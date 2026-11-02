@@ -17,7 +17,12 @@ use PDOException;
  */
 class Database
 {
+    public const DEFAULT_CHARSET = 'utf8mb4';
+
     private ?PDO $pdo = null;
+
+    /** True only while deleteWorkspace()/deleteUser() run their checked DELETE. */
+    protected bool $deleteChecked = false;
 
     /**
      * @param array<string, mixed> $config
@@ -35,35 +40,66 @@ class Database
             return $this->pdo;
         }
 
+        $charset = $this->charset();
+
         // Allow a full DSN override (useful for SQLite in tests).
         if (!empty($this->config['dsn'])) {
-            $dsn = $this->config['dsn'];
+            $dsn = (string) $this->config['dsn'];
         } else {
+            foreach (['host', 'database'] as $key) {
+                if (!isset($this->config[$key]) || $this->config[$key] === '') {
+                    throw new \InvalidArgumentException(sprintf('Database config is missing "%s".', $key));
+                }
+            }
             $dsn = sprintf(
                 'mysql:host=%s;port=%d;dbname=%s;charset=%s',
                 $this->config['host'],
-                $this->config['port'],
+                (int) ($this->config['port'] ?? 3306),
                 $this->config['database'],
-                $this->config['charset']
+                $charset
             );
         }
 
-        $options = [
-            PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-            PDO::ATTR_EMULATE_PREPARES   => false,
-        ];
-        if (defined('PDO::MYSQL_ATTR_INIT_COMMAND')) {
-            $options[PDO::MYSQL_ATTR_INIT_COMMAND] = 'SET NAMES ' . $this->config['charset'];
-        }
-
         try {
-            $this->pdo = new PDO($dsn, $this->config['username'] ?? null, $this->config['password'] ?? null, $options);
+            $this->pdo = new PDO($dsn, $this->config['username'] ?? null, $this->config['password'] ?? null, self::connectionOptions($dsn, $charset));
         } catch (PDOException $e) {
             throw new \RuntimeException(sprintf('Database connection failed: %s', $e->getMessage()), (int) $e->getCode(), $e);
         }
 
         return $this->pdo;
+    }
+
+    /**
+     * PDO options for a DSN. MySQL-only attributes are added only for a mysql: DSN:
+     * other drivers read the same attribute numbers as their own settings
+     * (SQLite takes 1002 as an int flag and throws a TypeError on the SET NAMES string).
+     *
+     * @return array<int, mixed>
+     */
+    public static function connectionOptions(string $dsn, string $charset): array
+    {
+        $options = [
+            PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_EMULATE_PREPARES   => false,
+        ];
+        if (strncasecmp($dsn, 'mysql:', 6) === 0 && defined('PDO::MYSQL_ATTR_INIT_COMMAND')) {
+            $options[PDO::MYSQL_ATTR_INIT_COMMAND] = 'SET NAMES ' . $charset;
+        }
+        return $options;
+    }
+
+    /**
+     * The configured charset, utf8mb4 when none is set. It is concatenated into
+     * SET NAMES, so only a plain charset name is accepted.
+     */
+    private function charset(): string
+    {
+        $charset = (string) ($this->config['charset'] ?? self::DEFAULT_CHARSET);
+        if (preg_match('/^[A-Za-z0-9_]+$/', $charset) !== 1) {
+            throw new \InvalidArgumentException('Invalid database charset.');
+        }
+        return $charset;
     }
 
     /**
@@ -112,6 +148,39 @@ class Database
         $stmt = $this->getPdo()->prepare($sql);
         $stmt->execute($params);
         return $this->getPdo()->lastInsertId();
+    }
+
+    /**
+     * Delete a workspace that has no records. Throws DeletionBlockedException
+     * (with the counts) while anything still belongs to it.
+     */
+    public function deleteWorkspace(string $workspaceId): int
+    {
+        (new ReferenceGuard($this))->assertWorkspaceDeletable($workspaceId);
+        return $this->runCheckedDelete('DELETE FROM `workspaces` WHERE `id` = ?', [$workspaceId]);
+    }
+
+    /**
+     * Delete a user that has no records. Throws DeletionBlockedException
+     * (with the counts) while anything still points at the user.
+     */
+    public function deleteUser(string $userId): int
+    {
+        (new ReferenceGuard($this))->assertUserDeletable($userId);
+        return $this->runCheckedDelete('DELETE FROM `users` WHERE `id` = ?', [$userId]);
+    }
+
+    /**
+     * @param array<int, mixed> $params
+     */
+    private function runCheckedDelete(string $sql, array $params): int
+    {
+        $this->deleteChecked = true;
+        try {
+            return $this->execute($sql, $params);
+        } finally {
+            $this->deleteChecked = false;
+        }
     }
 
     /**
