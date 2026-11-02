@@ -57,5 +57,18 @@
 - `vendre-crm.php`: "Deals" submenu (cap `vendre_read`) and the `admin_post_vendre_deal` handler, same checks as Leads.
 - Tests: `tests/Integration/DealsAdminPageTest.php` (13 tests).
 
+## Batch 5: Pipeline (kanban)
+- `src/Presentation/Admin/PipelinePage.php`: one column per stage of the session workspace, sorted by `sort_order`, up to 50 deals per stage.
+  - Each deal has a "move to stage" form (role needs `edit`, nonce `vendre_pipeline_move`).
+  - The target stage and the deal must both be in the session workspace: a foreign stage gives `invalid_stage`, and a foreign deal gives `not_found`. In both cases nothing changes.
+  - "Create default stages" appears only when the workspace has none. It needs `manage_stages`, which only owner/admin hold (cap `vendre_manage_workspaces`), and its own nonce `vendre_pipeline_seed`. A second seed answers `exists`.
+  - The stage colour is printed only if it is `#RRGGBB`.
+- `vendre-crm.php`: "Pipeline" submenu (cap `vendre_read`) and the `admin_post_vendre_pipeline` handler, same checks as the other screens.
+- Tests: `tests/Integration/PipelineAdminPageTest.php` (14 tests).
+  - Rendering: escaping, cross-workspace stages and deals hidden, view_only sees no move form, notices whitelisted.
+  - Moving: a move within the workspace works, a foreign stage is refused, a foreign deal is not_found, view_only cannot move, a forged or seed nonce is denied.
+  - Seeding: seeding happens once and only in the session workspace, a manager cannot seed, and the seed button shows to admins only.
+  - Unknown operations are denied.
+
 ## Not yet done (next batches)
-Screens for Pipeline, Activities, Tasks, Research, Duplicates, Search, CSV import and Reports, each built on AdminGuard in the same pattern.
+Screens for Activities, Tasks, Research, Duplicates, Search, CSV import and Reports, each built on AdminGuard in the same pattern.
