@@ -55,8 +55,7 @@ class ResearchService
 
     public function createResearch(string $workspaceId, array $raw, ?string $userId = null, ?string $ip = null): ResearchRecord
     {
-        $data = ResearchData::fromArray($raw);
-        $this->validateResearch($data);
+        $data = $this->researchData($raw);
 
         $entity = new ResearchRecord(
             null,
@@ -71,7 +70,7 @@ class ResearchService
             $data->confidenceLevel,
             $data->reviewerId,
             $data->nextVerificationDate,
-            $data->createdBy ?? $userId,
+            $userId,
             new \DateTimeImmutable(),
         );
 
@@ -93,8 +92,7 @@ class ResearchService
         }
 
         $old = $this->entityToArray($existing);
-        $data = ResearchData::fromArray($raw);
-        $this->validateResearch($data);
+        $data = $this->researchData($raw);
 
         $entity = new ResearchRecord(
             $id,
@@ -132,8 +130,46 @@ class ResearchService
         return $result;
     }
 
+    /**
+     * Author and workspace come from the caller, never from the input.
+     * Dates are strict YYYY-MM-DD, confidence 0-100, the reference URL http(s) only.
+     *
+     * @param array<string, mixed> $raw
+     */
+    private function researchData(array $raw): ResearchData
+    {
+        unset($raw['created_by'], $raw['updated_by'], $raw['workspace_id']);
+        foreach (['related_type', 'related_id', 'source', 'reference_url', 'date_researched', 'evidence', 'verification_status', 'confidence_level', 'reviewer_id', 'next_verification_date'] as $key) {
+            if (isset($raw[$key]) && !is_string($raw[$key]) && !($key === 'confidence_level' && is_int($raw[$key]))) {
+                throw new \InvalidArgumentException('Invalid research input.');
+            }
+        }
+        foreach (['date_researched', 'next_verification_date'] as $key) {
+            $date = (string) ($raw[$key] ?? '');
+            if ($date !== '' && (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $date, $m) !== 1 || !checkdate((int) $m[2], (int) $m[3], (int) $m[1]))) {
+                throw new \InvalidArgumentException('Invalid date.');
+            }
+        }
+        $confidence = (string) ($raw['confidence_level'] ?? '');
+        if ($confidence !== '' && preg_match('/^\d{1,3}$/', $confidence) !== 1) {
+            throw new \InvalidArgumentException('Confidence level must be between 0 and 100.');
+        }
+        $raw['confidence_level'] = $confidence === '' ? null : (int) $confidence;
+        foreach (['reference_url', 'reviewer_id', 'evidence'] as $key) {
+            if (($raw[$key] ?? null) === '') {
+                $raw[$key] = null;
+            }
+        }
+        $data = ResearchData::fromArray($raw);
+        $this->validateResearch($data);
+        return $data;
+    }
+
     private function validateResearch(ResearchData $data): void
     {
+        if (!in_array($data->relatedType, ['organization', 'contact', 'lead', 'deal'], true) || $data->relatedId === '') {
+            throw new \InvalidArgumentException('Invalid related record.');
+        }
         if (trim($data->source) === '') {
             throw new \InvalidArgumentException('Research source is required.');
         }
@@ -144,7 +180,8 @@ class ResearchService
         if ($data->confidenceLevel !== null && ($data->confidenceLevel < 0 || $data->confidenceLevel > 100)) {
             throw new \InvalidArgumentException('Confidence level must be between 0 and 100.');
         }
-        if ($data->referenceUrl !== null && filter_var($data->referenceUrl, FILTER_VALIDATE_URL) === false) {
+        $scheme = $data->referenceUrl !== null ? strtolower((string) parse_url($data->referenceUrl, PHP_URL_SCHEME)) : '';
+        if ($data->referenceUrl !== null && (filter_var($data->referenceUrl, FILTER_VALIDATE_URL) === false || !in_array($scheme, ['http', 'https'], true))) {
             throw new \InvalidArgumentException('Invalid reference URL.');
         }
     }
