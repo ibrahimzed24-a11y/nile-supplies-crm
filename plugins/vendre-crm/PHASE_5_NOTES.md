@@ -1,4 +1,6 @@
-# Phase 5 — WordPress admin screens (batch 1)
+
+
+## Batch 5g TEST# Phase 5 — WordPress admin screens (batch 1)
 
 ## What is in this batch
 - `src/Presentation/Admin/AdminGuard.php`: one gate for every screen and form.
@@ -176,3 +178,30 @@ Screens for Search, CSV import and Reports, each built on AdminGuard in the same
 - CI: run #26 (41506707137) failed on a test user id clash with seeded user-admin; fixed. Run #27 (41506983776, SHA 3a6dbbf) passed: lint OK, PHPUnit OK (319 tests, 1058 assertions), MySQL step succeeded (per-check log lines not read).
 - Risks: screen wiring not run in real WordPress; LIKE '%term%' is unindexed; legacy search scaffold still present.
 - Remaining: CSV Import, Reports (Tasks owned by another agent).
+
+
+## Batch 5g - CSV Import (technical plan, not implemented)
+
+Audit findings (read from branch HEAD 3df122b):
+- Legacy CsvService / CsvController (/csv/import) exist and are NOT wired to an admin screen or AdminGuard. CsvService::sanitizeCell (prefixes = + - @ TAB ESC get a TAB) protects export only. parse() reads the whole file, with no size or row limit and no encoding or delimiter handling. validateImport() supports organization, contact, lead, deal; its duplicate check is exact-match findByEmail only; importRows() loops row by row with no transaction and returns raw exception messages. The controller builds the column map from the file's own headers and checks only CSRF, no capability.
+- Duplicate rules (DuplicateDetectionService): organizations match on business_email, phone, website domain, normalized name; contacts on email, phone, whatsapp, name. The normalizers are private there: email = trim + lowercase; phone = keep digits and +; name = lowercase, collapsed spaces; domain = host without www. Merge and candidate pairs live in DuplicateMergeService.
+- Audit: audit_logs table (workspace_id, user_id, action incl. import/export, entity_type, entity_id, old/new JSON, ip, created_at). Services already log create.
+- Schema: 16 migrations, no import-history table yet. Foreign keys are RESTRICT.
+- Admin pattern: Presentation/Admin pages on AdminGuard (workspace from session, capability check, action-specific nonce).
+
+Plan:
+1. Upload and parsing: new ImportPage (slug vendre-crm-import) on the same AdminGuard pattern as Search and Duplicates. .csv only (extension and finfo MIME), max 2 MB, max 1000 data rows, max 50 columns, max 2000 chars per cell, UTF-8 only (strip BOM, reject invalid UTF-8), stream with fgetcsv. Original file name is never trusted.
+2. Column mapping: fixed whitelist of target fields per entity (organization, contact, lead, deal first; activities, tasks and notes out of scope). Unknown or duplicate targets rejected. workspace_id, id, created_by, created_at and converted_deal_id are never mappable.
+3. Required fields: organization name; contact first_name + last_name; lead name; deal name plus the stage and value rules DealService already enforces. Reuse the Service validate methods so import cannot bypass them. Row errors are short fixed messages.
+4. Normalization: move the private normalizers into one shared helper used by DuplicateDetectionService, merge and import (email trim + lowercase + FILTER_VALIDATE_EMAIL; phone digits and +, length 7-15; website domain; collapsed name). DuplicateNormalizationTest must stay green.
+5. Duplicate detection before insert: run the same rules against existing workspace records and against other rows in the same file. Per-row choice in preview: skip (default) or import anyway (creates a pending duplicate_matches entry). No silent overwrite or merge in 5g.
+6. Preview before commit: upload creates a dry-run batch (nothing written to CRM tables) showing counts for valid, errors, duplicates and the first 20 rows. Commit needs its own nonce and the batch id, and re-validates every row.
+7. Workspace isolation: workspace only from the session through AdminGuard, never from the file. owner_id, organization_id and contact_id from the file are resolved inside the active workspace (membership check for owner, ReferenceGuard for references); a foreign or missing reference gives the same row error. Batch lookup is scoped by workspace_id and user_id.
+8. Permissions and nonces: capability and create permission on the target entity checked in ImportService (service layer) and in the page handler. Separate nonces: vendre_import_upload, vendre_import_commit, vendre_import_cancel, vendre_export. view_only, non-members and inactive workspaces refused.
+9. History and row errors: migration 17 adds import_batches (id, workspace_id, user_id, entity_type, status dry_run/committed/cancelled/failed, counts, sanitized file_name, created_at, committed_at) and import_batch_rows (batch_id, row_number, status, error_code, safe message, capped mapped-data JSON). RESTRICT foreign keys. Exceptions are logged server-side only (no SQL, table or ids shown). One audit_logs entry per commit (action import) with batch id and counts.
+10. Batch processing and rollback: commit in chunks of 100 rows, each chunk one transaction. A failing chunk rolls back only itself and its rows are recorded as failed (explicit partial success). A committed batch cannot be committed twice. Undo of a committed batch is out of scope for 5g; created rows carry the batch id so a later undo is possible.
+11. Formula injection: on import, cells starting with = + - @ TAB or CR (also after leading whitespace) are neutralized or flagged in preview. On export keep sanitizeCell, extend it to CR and leading-whitespace cases, and apply it to every exported column. Tests for both directions.
+12. Limits: 2 MB, 1000 rows, 50 columns, 2000 chars per cell, about 20 s execution guard per request (the chunk loop stops cleanly and the batch stays resumable), one active dry-run per user, dry-run batches purged after 24 h.
+
+Tests to add (PHPUnit + MySQL smoke, same style as 5f): parsing limits and encodings, mapping whitelist, required fields, normalization parity with the duplicate service, duplicates in file and in DB, foreign workspace references, manipulated workspace or batch id, role matrix, wrong or missing nonce per action, chunk rollback, partial success counts, no SQL in messages, formula injection both ways, Search and Duplicate Management regression.
+Guardrails: do not touch Tasks or Research files, main, production or Nile Supplies.
