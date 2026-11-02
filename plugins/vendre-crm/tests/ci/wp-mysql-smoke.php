@@ -154,6 +154,34 @@ try {
 }
 $check('organization still there', (int) $pdo->query('SELECT COUNT(*) FROM wp_vendre_organizations')->fetchColumn() === 1);
 
+// Organization with dependents: the delete is refused, the dependents stay, and the message is safe.
+try {
+    $orgs->save(new Organization(null, 'ws-a', 'Has Dependents', null, null, null, null, null, null, null, null, null, null, [], '7', null, $now));
+    $depOrgId = '';
+    foreach ($orgs->findByWorkspace('ws-a') as $o) {
+        if ($o->name === 'Has Dependents') {
+            $depOrgId = (string) $o->id;
+        }
+    }
+    $db->execute("INSERT INTO contacts (id, workspace_id, organization_id, first_name, last_name, created_by) VALUES ('ct-dep-1', 'ws-a', " . $pdo->quote($depOrgId) . ", 'Dep', 'Endent', '7')");
+    try {
+        $orgs->deleteInWorkspace('ws-a', $depOrgId);
+        $check('organization with a contact: delete refused', false);
+    } catch (DeletionBlockedException $e) {
+        $check('organization with a contact: delete refused with counts', ($e->counts['contacts'] ?? 0) === 1);
+        $msg = $e->getMessage();
+        echo 'organization delete message: ' . $msg . PHP_EOL;
+        $check('organization delete message is safe (no SQL, table or id)', $msg === 'This organization still has linked records.' && preg_match('/SQLSTATE|wp_vendre|select|organization_id/i', $msg) === 0 && !str_contains($msg, $depOrgId));
+    }
+    $check('organization with a contact: organization still there', (int) $pdo->query('SELECT COUNT(*) FROM wp_vendre_organizations WHERE id = ' . $pdo->quote($depOrgId))->fetchColumn() === 1);
+    $check('organization with a contact: contact still there and still linked', $pdo->query("SELECT organization_id FROM wp_vendre_contacts WHERE id = 'ct-dep-1'")->fetchColumn() === $depOrgId);
+    $pdo->exec("DELETE FROM wp_vendre_contacts WHERE id = 'ct-dep-1'");
+    $check('organization without dependents: delete allowed', $orgs->deleteInWorkspace('ws-a', $depOrgId) === true);
+} catch (Throwable $e) {
+    echo 'organization dependents error: ' . $e->getMessage() . PHP_EOL;
+    $check('organization dependents smoke', false);
+}
+
 // Permission changes take effect on the next check.
 $db->execute("UPDATE workspace_members SET role = 'admin' WHERE id = 'm-1'");
 $check('promoted to admin: can delete in ws-a', $perm->can($user, 'delete', 'lead', $wsA));
