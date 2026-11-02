@@ -29,9 +29,9 @@ class ResearchService
         return $this->researchRepo->countByWorkspace($workspaceId, $filters);
     }
 
-    public function findByRelated(string $relatedType, string $relatedId): array
+    public function findByRelated(string $workspaceId, string $relatedType, string $relatedId): array
     {
-        return $this->researchRepo->findByRelated($relatedType, $relatedId);
+        return $this->researchRepo->findByRelated($workspaceId, $relatedType, $relatedId);
     }
 
     public function findByVerificationStatus(string $workspaceId, string $status): array
@@ -46,7 +46,7 @@ class ResearchService
 
     public function getResearch(string $workspaceId, string $id): ?ResearchRecord
     {
-        $r = $this->researchRepo->findById($id);
+        $r = $this->researchRepo->findInWorkspace($workspaceId, $id);
         if ($r === null || $r->workspaceId !== $workspaceId) {
             return null;
         }
@@ -76,7 +76,7 @@ class ResearchService
         );
 
         $id = $this->researchRepo->save($entity);
-        $entity = $this->researchRepo->findById($id);
+        $entity = $this->researchRepo->findInWorkspace($workspaceId, $id);
         if ($entity === null) {
             throw new \RuntimeException('Failed to persist research record.');
         }
@@ -125,7 +125,7 @@ class ResearchService
         if ($existing === null) {
             return false;
         }
-        $result = $this->researchRepo->delete($id);
+        $result = $this->researchRepo->deleteInWorkspace($workspaceId, $id);
         if ($result) {
             $this->auditRepo->log($workspaceId, $userId ?? 'system', 'delete', 'research_record', $id, $this->entityToArray($existing), null, $ip);
         }

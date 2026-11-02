@@ -29,9 +29,9 @@ class ActivityService
         return $this->activityRepo->countByWorkspace($workspaceId, $filters);
     }
 
-    public function findActivitiesByRelated(string $relatedType, string $relatedId, int $page = 1, int $perPage = 25): array
+    public function findActivitiesByRelated(string $workspaceId, string $relatedType, string $relatedId, int $page = 1, int $perPage = 25): array
     {
-        return $this->activityRepo->findByRelated($relatedType, $relatedId, $page, $perPage);
+        return $this->activityRepo->findByRelated($workspaceId, $relatedType, $relatedId, $page, $perPage);
     }
 
     public function createActivity(string $workspaceId, array $raw, ?string $userId = null, ?string $ip = null): Activity
@@ -54,7 +54,7 @@ class ActivityService
         );
 
         $id = $this->activityRepo->save($entity);
-        $entity = $this->activityRepo->findById($id);
+        $entity = $this->activityRepo->findInWorkspace($workspaceId, $id);
         if ($entity === null) {
             throw new \RuntimeException('Failed to persist activity.');
         }
@@ -65,11 +65,11 @@ class ActivityService
 
     public function deleteActivity(string $workspaceId, string $id, ?string $userId = null, ?string $ip = null): bool
     {
-        $activity = $this->activityRepo->findById($id);
+        $activity = $this->activityRepo->findInWorkspace($workspaceId, $id);
         if ($activity === null || $activity->workspaceId !== $workspaceId) {
             return false;
         }
-        $result = $this->activityRepo->delete($id);
+        $result = $this->activityRepo->deleteInWorkspace($workspaceId, $id);
         if ($result) {
             $this->auditRepo->log($workspaceId, $userId ?? 'system', 'delete', 'activity', $id, $this->entityToArray($activity), null, $ip);
         }

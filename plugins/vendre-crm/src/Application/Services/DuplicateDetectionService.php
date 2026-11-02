@@ -157,8 +157,11 @@ class DuplicateDetectionService
     public function saveDuplicates(string $workspaceId, array $matches): void
     {
         foreach ($matches as $match) {
+            if ($match->workspaceId !== $workspaceId) {
+                throw new \DomainException('Duplicate match belongs to another workspace.');
+            }
             // Only save pending ones not already present for the same pair/field.
-            $existing = $this->duplicateRepo->findByEntity($match->entityType, $match->entityId);
+            $existing = $this->duplicateRepo->findByEntity($workspaceId, $match->entityType, $match->entityId);
             $already = false;
             foreach ($existing as $e) {
                 if ($e->matchedId === $match->matchedId && $e->matchField === $match->matchField && $e->status === 'pending') {
@@ -179,7 +182,7 @@ class DuplicateDetectionService
 
     public function resolveDuplicate(string $workspaceId, string $duplicateId, string $status, ?string $reviewedBy = null, ?string $ip = null): bool
     {
-        $dup = $this->duplicateRepo->findById($duplicateId);
+        $dup = $this->duplicateRepo->findInWorkspace($workspaceId, $duplicateId);
         if ($dup === null || $dup->workspaceId !== $workspaceId) {
             return false;
         }

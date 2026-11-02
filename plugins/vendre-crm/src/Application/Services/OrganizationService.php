@@ -44,7 +44,7 @@ class OrganizationService
 
     public function getOrganization(string $workspaceId, string $id): ?Organization
     {
-        $org = $this->orgRepo->findById($id);
+        $org = $this->orgRepo->findInWorkspace($workspaceId, $id);
         if ($org === null || $org->workspaceId !== $workspaceId) {
             return null;
         }
@@ -81,7 +81,7 @@ class OrganizationService
         );
 
         $id = $this->orgRepo->save($entity);
-        $entity = $this->orgRepo->findById($id);
+        $entity = $this->orgRepo->findInWorkspace($workspaceId, $id);
         if ($entity === null) {
             throw new \RuntimeException('Failed to persist organization.');
         }
@@ -141,7 +141,7 @@ class OrganizationService
         if ($existing === null) {
             return false;
         }
-        $result = $this->orgRepo->delete($id);
+        $result = $this->orgRepo->deleteInWorkspace($workspaceId, $id);
         if ($result) {
             $this->auditRepo->log($workspaceId, $userId ?? 'system', 'delete', 'organization', $id, $this->entityToArray($existing), null, $ip);
         }

@@ -30,7 +30,7 @@ class PipelineStageService
 
     public function getStage(string $workspaceId, string $id): ?PipelineStage
     {
-        $stage = $this->stageRepo->findById($id);
+        $stage = $this->stageRepo->findInWorkspace($workspaceId, $id);
         if ($stage === null || $stage->workspaceId !== $workspaceId) {
             return null;
         }
@@ -66,7 +66,7 @@ class PipelineStageService
         );
 
         $id = $this->stageRepo->save($entity);
-        $entity = $this->stageRepo->findById($id);
+        $entity = $this->stageRepo->findInWorkspace($workspaceId, $id);
         if ($entity === null) {
             throw new \RuntimeException('Failed to persist pipeline stage.');
         }
@@ -114,7 +114,7 @@ class PipelineStageService
             return false;
         }
         // Prevent deleting the last stage or default stages is a business rule; here we allow but log.
-        $result = $this->stageRepo->delete($id);
+        $result = $this->stageRepo->deleteInWorkspace($workspaceId, $id);
         if ($result) {
             $this->auditRepo->log($workspaceId, $userId ?? 'system', 'delete', 'pipeline_stage', $id, $this->entityToArray($existing), null, $ip);
         }

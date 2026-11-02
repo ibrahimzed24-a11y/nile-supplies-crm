@@ -51,7 +51,7 @@ class TaskService
 
     public function getTask(string $workspaceId, string $id): ?Task
     {
-        $task = $this->taskRepo->findById($id);
+        $task = $this->taskRepo->findInWorkspace($workspaceId, $id);
         if ($task === null || $task->workspaceId !== $workspaceId) {
             return null;
         }
@@ -80,7 +80,7 @@ class TaskService
         );
 
         $id = $this->taskRepo->save($entity);
-        $entity = $this->taskRepo->findById($id);
+        $entity = $this->taskRepo->findInWorkspace($workspaceId, $id);
         if ($entity === null) {
             throw new \RuntimeException('Failed to persist task.');
         }
@@ -136,7 +136,7 @@ class TaskService
         if ($existing === null) {
             return false;
         }
-        $result = $this->taskRepo->delete($id);
+        $result = $this->taskRepo->deleteInWorkspace($workspaceId, $id);
         if ($result) {
             $this->auditRepo->log($workspaceId, $userId ?? 'system', 'delete', 'task', $id, $this->entityToArray($existing), null, $ip);
         }

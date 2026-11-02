@@ -41,16 +41,16 @@ class ContactService
 
     public function getContact(string $workspaceId, string $id): ?Contact
     {
-        $c = $this->contactRepo->findById($id);
+        $c = $this->contactRepo->findInWorkspace($workspaceId, $id);
         if ($c === null || $c->workspaceId !== $workspaceId) {
             return null;
         }
         return $c;
     }
 
-    public function findContactsByOrganization(string $organizationId, int $page = 1, int $perPage = 25): array
+    public function findContactsByOrganization(string $workspaceId, string $organizationId, int $page = 1, int $perPage = 25): array
     {
-        return $this->contactRepo->findByOrganization($organizationId, $page, $perPage);
+        return $this->contactRepo->findByOrganization($workspaceId, $organizationId, $page, $perPage);
     }
 
     public function createContact(string $workspaceId, array $raw, ?string $userId = null, ?string $ip = null): Contact
@@ -79,7 +79,7 @@ class ContactService
         );
 
         $id = $this->contactRepo->save($entity);
-        $entity = $this->contactRepo->findById($id);
+        $entity = $this->contactRepo->findInWorkspace($workspaceId, $id);
         if ($entity === null) {
             throw new \RuntimeException('Failed to persist contact.');
         }
@@ -131,7 +131,7 @@ class ContactService
         if ($existing === null) {
             return false;
         }
-        $result = $this->contactRepo->delete($id);
+        $result = $this->contactRepo->deleteInWorkspace($workspaceId, $id);
         if ($result) {
             $this->auditRepo->log($workspaceId, $userId ?? 'system', 'delete', 'contact', $id, $this->entityToArray($existing), null, $ip);
         }

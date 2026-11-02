@@ -41,16 +41,16 @@ class DealService
 
     public function getDeal(string $workspaceId, string $id): ?Deal
     {
-        $deal = $this->dealRepo->findById($id);
+        $deal = $this->dealRepo->findInWorkspace($workspaceId, $id);
         if ($deal === null || $deal->workspaceId !== $workspaceId) {
             return null;
         }
         return $deal;
     }
 
-    public function findDealsByStage(string $stageId, int $page = 1, int $perPage = 25): array
+    public function findDealsByStage(string $workspaceId, string $stageId, int $page = 1, int $perPage = 25): array
     {
-        return $this->dealRepo->findByStage($stageId, $page, $perPage);
+        return $this->dealRepo->findByStage($workspaceId, $stageId, $page, $perPage);
     }
 
     public function createDeal(string $workspaceId, array $raw, ?string $userId = null, ?string $ip = null): Deal
@@ -80,7 +80,7 @@ class DealService
         );
 
         $id = $this->dealRepo->save($entity);
-        $entity = $this->dealRepo->findById($id);
+        $entity = $this->dealRepo->findInWorkspace($workspaceId, $id);
         if ($entity === null) {
             throw new \RuntimeException('Failed to persist deal.');
         }
@@ -133,7 +133,7 @@ class DealService
         if ($existing === null) {
             return false;
         }
-        $result = $this->dealRepo->delete($id);
+        $result = $this->dealRepo->deleteInWorkspace($workspaceId, $id);
         if ($result) {
             $this->auditRepo->log($workspaceId, $userId ?? 'system', 'delete', 'deal', $id, $this->entityToArray($existing), null, $ip);
         }

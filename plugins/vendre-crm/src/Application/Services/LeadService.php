@@ -56,7 +56,7 @@ class LeadService
 
     public function getLead(string $workspaceId, string $id): ?Lead
     {
-        $lead = $this->leadRepo->findById($id);
+        $lead = $this->leadRepo->findInWorkspace($workspaceId, $id);
         if ($lead === null || $lead->workspaceId !== $workspaceId) {
             return null;
         }
@@ -95,7 +95,7 @@ class LeadService
         );
 
         $id = $this->leadRepo->save($entity);
-        $entity = $this->leadRepo->findById($id);
+        $entity = $this->leadRepo->findInWorkspace($workspaceId, $id);
         if ($entity === null) {
             throw new \RuntimeException('Failed to persist lead.');
         }
@@ -156,7 +156,7 @@ class LeadService
         if ($existing->isConverted() && $existing->convertedDealId !== null) {
             throw new \DomainException('Cannot delete a converted lead. Deactivate instead.');
         }
-        $result = $this->leadRepo->delete($id);
+        $result = $this->leadRepo->deleteInWorkspace($workspaceId, $id);
         if ($result) {
             $this->auditRepo->log($workspaceId, $userId ?? 'system', 'delete', 'lead', $id, $this->entityToArray($existing), null, $ip);
         }
@@ -271,7 +271,7 @@ class LeadService
         );
         $this->leadRepo->save($leadWithDeal);
 
-        $newDeal = $this->dealRepo->findById($dealId);
+        $newDeal = $this->dealRepo->findInWorkspace($workspaceId, $dealId);
         if ($newDeal === null) {
             throw new \RuntimeException('Failed to create deal from lead.');
         }
