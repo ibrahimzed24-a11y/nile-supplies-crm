@@ -25,5 +25,13 @@
   - Permissions: view_only cannot create, sales cannot delete, another workspace's id returns not_found and the row stays.
   - Validation: invalid input is rejected, and unknown operations are denied.
 
+## Batch 2: Contacts
+- `src/Presentation/Admin/ContactsPage.php`: list, search, create, delete on AdminGuard, same pattern as Organizations.
+  - The organization select lists only the active workspace's organizations; a posted organization_id from another workspace is refused (`invalid_org`).
+  - Strings go through `I18n` (`__()` with the `vendre-crm` text domain).
+- `vendre-crm.php`: "Contacts" submenu (cap `vendre_read`) and the `admin_post_vendre_contact` handler, same checks as Organizations.
+- `OrganizationRepository::deleteInWorkspace` refuses to delete an organization that contacts, leads or deals still reference (DeletionBlockedException with counts, fixed safe message).
+- Tests: `tests/Integration/ContactsAdminPageTest.php` (incl. foreign organization_id), `tests/Integration/OrganizationDeletionGuardTest.php`, and a MySQL smoke section in `tests/ci/wp-mysql-smoke.php` (delete refused, organization and contact remain, message safe).
+
 ## Not yet done (next batches)
-Screens for Contacts, Leads, Deals, Pipeline, Activities, Tasks, Research, Duplicates, Search, CSV import and Reports, each built on AdminGuard in the same pattern. Translation wrappers (`__()`) for the screen strings.
+Screens for Leads, Deals, Pipeline, Activities, Tasks, Research, Duplicates, Search, CSV import and Reports, each built on AdminGuard in the same pattern.
