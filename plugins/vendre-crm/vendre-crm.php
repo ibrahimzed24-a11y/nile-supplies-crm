@@ -482,7 +482,7 @@ add_action('admin_post_' . PipelinePage::POST_ACTION, static function (): void {
     $auth->syncMirror($user);
     $workspaceId = (new WpSession(new WpPermissionRepository(vendre_crm_db())))->workspaceId();
     $post = [];
-    foreach (['op', 'deal_id', 'stage_id', AdminGuard::NONCE_FIELD] as $key) {
+    foreach (['op', 'deal_id', 'stage_id', 'name', 'color', 'direction', 'is_closed_won', 'is_closed_lost', AdminGuard::NONCE_FIELD] as $key) {
         $post[$key] = vendre_crm_request_string($_POST, $key);
     }
     $ip = vendre_crm_request_string($_SERVER, 'REMOTE_ADDR');

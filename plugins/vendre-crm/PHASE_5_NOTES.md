@@ -114,5 +114,13 @@
 - MySQL smoke (`tests/ci/wp-mysql-smoke.php`): on real MySQL a contact of another workspace, a missing record, an unknown type and a non-member reviewer are refused, nothing is written, and the saved record is not visible from the other workspace.
 - Tasks: the Tasks work in `2240182` (TaskService) and `f2b7951` (TaskServiceSecurityTest) belongs to another agent and was left untouched. Research does not depend on it.
 
+## Batch 5c: Pipeline stage management
+- `PipelineStageRepository::deleteInWorkspace` counts the deals that point at the stage (on the stage id alone, so a legacy deal of another workspace counts too) and throws `DeletionBlockedException` (`['deals' => n]`) instead of deleting. `countDeals()` is public for the screen and the smoke test.
+- `PipelineStageService`: name 1..100 characters, colour `#RRGGBB` or empty, never closed-won and closed-lost together (`InvalidArgumentException`); a new stage goes to the end (max sort_order + 1); names without latin letters get a `stage-xxxxxxxx` slug; `reorderStage(ws, id, 'up'|'down')` renumbers the workspace's stages 1..n with the two neighbours swapped and throws `DomainException` for an id that is not in the workspace.
+- `PipelinePage` (same screen, same order: board first, then "Manage stages" for owner/admin): ops `create_stage`, `update_stage`, `reorder_stage`, `delete_stage`, each with its own nonce action and the `manage_stages` permission. Notices: `stage_created`, `stage_updated`, `stage_reordered`, `stage_deleted`, `stage_not_found`, `blocked`, `invalid`. The stage id is looked up in the session workspace only.
+- Cross-workspace stage assignment stays blocked at the repository (`DealRepository` workspace references, Batch 5b) and the screen (`invalid_stage`).
+- `vendre-crm.php`: the pipeline POST whitelist now also reads `name`, `color`, `direction`, `is_closed_won`, `is_closed_lost`.
+- Tests: `tests/Integration/PipelineStagesAdminTest.php`.
+
 ## Not yet done (next batches)
 Screens for Duplicates, Search, CSV import and Reports, each built on AdminGuard in the same pattern. The Tasks screen is in progress with another agent.
