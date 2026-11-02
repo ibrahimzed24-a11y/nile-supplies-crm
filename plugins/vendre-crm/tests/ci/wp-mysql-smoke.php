@@ -5,8 +5,11 @@ declare(strict_types=1);
 // CI only: runs the WordPress migrations and the workspace isolation checks on the
 // temporary MySQL service of GitHub Actions. Never point this at a real database.
 
+use Vendre\Crm\Domain\Entities\Organization;
 use Vendre\Crm\Domain\Entities\User;
 use Vendre\Crm\Domain\Entities\Workspace;
+use Vendre\Crm\Infrastructure\Persistence\DeletionBlockedException;
+use Vendre\Crm\Infrastructure\Persistence\Repositories\OrganizationRepository;
 use Vendre\Crm\Infrastructure\WordPress\WpDatabase;
 use Vendre\Crm\Infrastructure\WordPress\WpMigrationRunner;
 use Vendre\Crm\Infrastructure\WordPress\WpPermissionRepository;
@@ -67,7 +70,7 @@ $check = static function (string $name, bool $ok) use (&$failed): void {
 };
 
 $runner = new WpMigrationRunner($db, dirname(__DIR__, 2) . '/src/Infrastructure/Persistence/Migrations');
-$check('14 migrations applied', count($runner->run()) === 14);
+$check('16 migrations applied', count($runner->run()) === 16);
 $check('second run applies nothing', $runner->run() === []);
 $tables = $pdo->query("SHOW TABLES LIKE 'wp\\_vendre\\_%'")->fetchAll(PDO::FETCH_COLUMN);
 $check('15 prefixed tables (14 + migrations)', count($tables) === 15);
@@ -95,5 +98,66 @@ try {
     $check('workspace delete blocked without confirmation', true);
 }
 $check('both workspaces still exist', (int) $pdo->query('SELECT COUNT(*) FROM wp_vendre_workspaces')->fetchColumn() === 2);
+
+// Option C: no CASCADE left; workspace and user foreign keys are RESTRICT.
+$rules = $pdo->query("SELECT DELETE_RULE, COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'wp\\_vendre\\_%' GROUP BY DELETE_RULE")->fetchAll(PDO::FETCH_KEY_PAIR);
+echo 'delete rules: ' . json_encode($rules) . PHP_EOL;
+$check('no ON DELETE CASCADE left', !isset($rules['CASCADE']));
+$check('35 RESTRICT foreign keys (12 workspace + 22 user + pipeline stage)', (int) ($rules['RESTRICT'] ?? 0) === 35);
+
+// Cross-workspace ids and manipulated requests.
+$orgs = new OrganizationRepository($db);
+$orgs->save(new Organization(null, 'ws-a', 'Acme Corp', null, null, null, null, null, null, null, null, null, null, [], '7', null, $now));
+$check('cross-workspace: ws-a organization not listed in ws-b', $orgs->findByWorkspace('ws-b') === []);
+$check('ws-a lists its organization', count($orgs->findByWorkspace('ws-a')) === 1);
+$forged = "ws-b' OR '1'='1";
+$check('manipulated workspace id: no membership', !$perm->isMember('7', $forged));
+$check('manipulated workspace id: no rows', $orgs->findByWorkspace($forged) === []);
+$check('manipulated workspace id: no permission', !$perm->can($user, 'view', 'lead', new Workspace($forged, 'x', 'x', 'X', true, $now)));
+
+// RESTRICT: records keep their workspace and user.
+try {
+    $db->deleteWorkspace('ws-a');
+    $check('workspace with records refused', false);
+} catch (DeletionBlockedException $e) {
+    $check('workspace with records refused with counts', ($e->counts['organizations'] ?? 0) === 1);
+}
+try {
+    $db->deleteUser('7');
+    $check('user with records refused', false);
+} catch (DeletionBlockedException $e) {
+    $check('user with records refused with counts', ($e->counts['workspace_members'] ?? 0) === 1);
+}
+try {
+    $pdo->exec("DELETE FROM wp_vendre_workspaces WHERE id = 'ws-a'");
+    $check('MySQL RESTRICT refuses direct workspace delete', false);
+} catch (PDOException $e) {
+    $check('MySQL RESTRICT refuses direct workspace delete', str_contains($e->getMessage(), '1451'));
+}
+try {
+    $pdo->exec("DELETE FROM wp_vendre_users WHERE id = '7'");
+    $check('MySQL RESTRICT refuses direct user delete', false);
+} catch (PDOException $e) {
+    $check('MySQL RESTRICT refuses direct user delete', str_contains($e->getMessage(), '1451'));
+}
+try {
+    $db->execute('TRUNCATE TABLE organizations');
+    $check('TRUNCATE blocked', false);
+} catch (RuntimeException $e) {
+    $check('TRUNCATE blocked', true);
+}
+$check('organization still there', (int) $pdo->query('SELECT COUNT(*) FROM wp_vendre_organizations')->fetchColumn() === 1);
+
+// Permission changes take effect on the next check.
+$db->execute("UPDATE workspace_members SET role = 'admin' WHERE id = 'm-1'");
+$check('promoted to admin: can delete in ws-a', $perm->can($user, 'delete', 'lead', $wsA));
+$db->execute("UPDATE workspace_members SET role = 'view_only' WHERE id = 'm-1'");
+$check('demoted to view_only: cannot edit in ws-a', !$perm->can($user, 'edit', 'lead', $wsA));
+$db->execute("UPDATE workspaces SET is_active = 0 WHERE id = 'ws-a'");
+$check('deactivated workspace: membership no longer counts', !$perm->isMember('7', 'ws-a'));
+$db->execute("UPDATE workspaces SET is_active = 1 WHERE id = 'ws-a'");
+$db->execute("DELETE FROM workspace_members WHERE id = 'm-1'");
+$check('membership removed: no access to ws-a', !$perm->isMember('7', 'ws-a') && !$perm->can($user, 'view', 'lead', $wsA));
+$check('empty workspace ws-b can be deleted', $db->deleteWorkspace('ws-b') === 1);
 
 exit($failed === 0 ? 0 : 1);
