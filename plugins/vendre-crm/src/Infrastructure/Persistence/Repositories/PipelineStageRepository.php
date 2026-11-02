@@ -99,12 +99,17 @@ class PipelineStageRepository extends BaseRepository implements PipelineStageRep
     }
 
     /**
-     * A stage that still holds deals is never deleted: the deals would point at nothing.
+     * A stage of another workspace (or a missing one) returns false and reveals nothing.
+     * A stage of this workspace that still holds deals is never deleted: the deals would point at nothing.
      *
      * @throws DeletionBlockedException
      */
     public function deleteInWorkspace(string $workspaceId, string $id): bool
     {
+        // The workspace comes first: a stage that is not in it is simply not found, and its deals are never counted.
+        if ($this->findInWorkspace($workspaceId, $id) === null) {
+            return false;
+        }
         $deals = $this->countDeals($workspaceId, $id);
         if ($deals > 0) {
             throw new DeletionBlockedException('This pipeline stage still has deals.', ['deals' => $deals]);
