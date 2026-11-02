@@ -1,0 +1,26 @@
+-- Tasks and follow-ups.
+CREATE TABLE IF NOT EXISTS `tasks` (
+  `id` char(36) NOT NULL,
+  `workspace_id` char(36) NOT NULL,
+  `title` varchar(255) NOT NULL,
+  `description` text DEFAULT NULL,
+  `due_date` date DEFAULT NULL,
+  `priority` varchar(20) NOT NULL DEFAULT 'medium',
+  `status` varchar(20) NOT NULL DEFAULT 'pending',
+  `related_type` varchar(50) NOT NULL,
+  `related_id` char(36) NOT NULL,
+  `owner_id` char(36) DEFAULT NULL,
+  `completed_at` timestamp NULL DEFAULT NULL,
+  `created_by` char(36) DEFAULT NULL,
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `tasks_workspace_id_index` (`workspace_id`),
+  KEY `tasks_workspace_status_index` (`workspace_id`, `status`),
+  KEY `tasks_due_date_index` (`due_date`),
+  KEY `tasks_related_index` (`related_type`, `related_id`),
+  KEY `tasks_owner_id_index` (`owner_id`),
+  CONSTRAINT `tasks_workspace_id_foreign` FOREIGN KEY (`workspace_id`) REFERENCES `workspaces` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `tasks_owner_id_foreign` FOREIGN KEY (`owner_id`) REFERENCES `users` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `tasks_created_by_foreign` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

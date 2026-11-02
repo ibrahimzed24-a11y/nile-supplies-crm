@@ -1,0 +1,80 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Vendre\Crm\Infrastructure\Persistence\Repositories;
+
+use Vendre\Crm\Domain\Entities\Note;
+use Vendre\Crm\Domain\RepositoryInterfaces\NoteRepositoryInterface;
+use Vendre\Crm\Infrastructure\Persistence\Database;
+
+class NoteRepository extends BaseRepository implements NoteRepositoryInterface
+{
+    protected string $table = 'notes';
+    protected string $entityClass = Note::class;
+    /** @var list<string> */
+    protected array $columns = [
+        'id', 'workspace_id', 'related_type', 'related_id', 'content',
+        'owner_id', 'created_by', 'created_at', 'updated_at',
+    ];
+
+    protected function buildEntity(array $row): object
+    {
+        return new Note(
+            $row['id'] ?? null,
+            $row['workspace_id'],
+            $row['related_type'],
+            $row['related_id'],
+            $row['content'],
+            $row['owner_id'] ?? null,
+            $row['created_by'] ?? null,
+            $row['created_at'] ? new \DateTimeImmutable($row['created_at']) : new \DateTimeImmutable(),
+            $row['updated_at'] ? new \DateTimeImmutable($row['updated_at']) : null,
+        );
+    }
+
+    protected function entityToValues(object $entity): array
+    {
+        /** @var Note $entity */
+        return [
+            'workspace_id' => $entity->workspaceId,
+            'related_type' => $entity->relatedType,
+            'related_id' => $entity->relatedId,
+            'content' => $entity->content,
+            'owner_id' => $entity->ownerId,
+            'created_by' => $entity->createdBy,
+            'created_at' => $entity->createdAt->format('Y-m-d H:i:s'),
+            'updated_at' => $entity->updatedAt?->format('Y-m-d H:i:s'),
+        ];
+    }
+
+    public function findByWorkspace(string $workspaceId, array $filters = [], int $page = 1, int $perPage = 25): array
+    {
+        $params = [];
+        $sql = 'SELECT ' . $this->selectColumns() . ' FROM `' . $this->table . '`';
+        $sql = $this->scopeWorkspace($sql, $workspaceId, $params);
+        $sql = $this->applyFilters($sql, $filters, $params);
+        $sql .= ' ORDER BY `created_at` DESC';
+        $sql = $this->applyPagination($sql, $page, $perPage);
+        return $this->fetchAll($sql, $params);
+    }
+
+    public function countByWorkspace(string $workspaceId, array $filters = []): int
+    {
+        $params = [];
+        $sql = 'SELECT COUNT(*) AS cnt FROM `' . $this->table . '`';
+        $sql = $this->scopeWorkspace($sql, $workspaceId, $params);
+        $sql = $this->applyFilters($sql, $filters, $params);
+        $row = $this->db->queryFirst($sql, $params);
+        return (int) ($row['cnt'] ?? 0);
+    }
+
+    public function findByRelated(string $relatedType, string $relatedId): array
+    {
+        $params = [':related_type' => $relatedType, ':related_id' => $relatedId];
+        $sql = 'SELECT ' . $this->selectColumns() . ' FROM `' . $this->table . '`';
+        $sql .= ' WHERE `related_type` = :related_type AND `related_id` = :related_id';
+        $sql .= ' ORDER BY `created_at` DESC';
+        return $this->fetchAll($sql, $params);
+    }
+}

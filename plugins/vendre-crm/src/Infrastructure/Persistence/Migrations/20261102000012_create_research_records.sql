@@ -1,0 +1,26 @@
+-- Research records: sources, evidence, verification status.
+CREATE TABLE IF NOT EXISTS `research_records` (
+  `id` char(36) NOT NULL,
+  `workspace_id` char(36) NOT NULL,
+  `related_type` varchar(50) NOT NULL,
+  `related_id` char(36) NOT NULL,
+  `source` varchar(255) NOT NULL,
+  `reference_url` varchar(512) DEFAULT NULL,
+  `date_researched` date DEFAULT NULL,
+  `evidence` text DEFAULT NULL,
+  `verification_status` varchar(50) NOT NULL DEFAULT 'researched',
+  `confidence_level` int(11) DEFAULT NULL,
+  `reviewer_id` char(36) DEFAULT NULL,
+  `next_verification_date` date DEFAULT NULL,
+  `created_by` char(36) DEFAULT NULL,
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `research_records_workspace_id_index` (`workspace_id`),
+  KEY `research_records_related_index` (`related_type`, `related_id`),
+  KEY `research_records_verification_index` (`verification_status`),
+  KEY `research_records_next_verification_index` (`next_verification_date`),
+  CONSTRAINT `research_records_workspace_id_foreign` FOREIGN KEY (`workspace_id`) REFERENCES `workspaces` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `research_records_reviewer_id_foreign` FOREIGN KEY (`reviewer_id`) REFERENCES `users` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `research_records_created_by_foreign` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

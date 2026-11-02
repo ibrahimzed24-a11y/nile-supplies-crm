@@ -1,0 +1,146 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Vendre\Crm\Infrastructure\Persistence\Repositories;
+
+use Vendre\Crm\Domain\Entities\Deal;
+use Vendre\Crm\Domain\RepositoryInterfaces\DealRepositoryInterface;
+use Vendre\Crm\Infrastructure\Persistence\Database;
+
+class DealRepository extends BaseRepository implements DealRepositoryInterface
+{
+    protected string $table = 'deals';
+    protected string $entityClass = Deal::class;
+    /** @var list<string> */
+    protected array $columns = [
+        'id', 'workspace_id', 'pipeline_stage_id', 'organization_id', 'contact_id',
+        'lead_id', 'name', 'value', 'currency', 'expected_close_date', 'probability',
+        'lost_reason', 'next_follow_up', 'notes', 'owner_id', 'created_by',
+        'updated_by', 'created_at', 'updated_at',
+    ];
+
+    protected function buildEntity(array $row): object
+    {
+        return new Deal(
+            $row['id'] ?? null,
+            $row['workspace_id'],
+            $row['pipeline_stage_id'],
+            $row['organization_id'] ?? null,
+            $row['contact_id'] ?? null,
+            $row['lead_id'] ?? null,
+            $row['name'],
+            (float) ($row['value'] ?? 0),
+            $row['currency'],
+            $row['expected_close_date'] ? new \DateTimeImmutable($row['expected_close_date']) : null,
+            (int) ($row['probability'] ?? 0),
+            $row['lost_reason'] ?? null,
+            $row['next_follow_up'] ? new \DateTimeImmutable($row['next_follow_up']) : null,
+            $row['notes'] ?? null,
+            $row['owner_id'] ?? null,
+            $row['created_by'] ?? null,
+            $row['updated_by'] ?? null,
+            $row['created_at'] ? new \DateTimeImmutable($row['created_at']) : new \DateTimeImmutable(),
+            $row['updated_at'] ? new \DateTimeImmutable($row['updated_at']) : null,
+        );
+    }
+
+    protected function entityToValues(object $entity): array
+    {
+        /** @var Deal $entity */
+        return [
+            'workspace_id' => $entity->workspaceId,
+            'pipeline_stage_id' => $entity->pipelineStageId,
+            'organization_id' => $entity->organizationId,
+            'contact_id' => $entity->contactId,
+            'lead_id' => $entity->leadId,
+            'name' => $entity->name,
+            'value' => $entity->value,
+            'currency' => $entity->currency,
+            'expected_close_date' => $entity->expectedCloseDate?->format('Y-m-d'),
+            'probability' => $entity->probability,
+            'lost_reason' => $entity->lostReason,
+            'next_follow_up' => $entity->nextFollowUp?->format('Y-m-d H:i:s'),
+            'notes' => $entity->notes,
+            'owner_id' => $entity->ownerId,
+            'created_by' => $entity->createdBy,
+            'updated_by' => $entity->updatedBy,
+            'created_at' => $entity->createdAt->format('Y-m-d H:i:s'),
+            'updated_at' => $entity->updatedAt?->format('Y-m-d H:i:s'),
+        ];
+    }
+
+    public function findByWorkspace(string $workspaceId, array $filters = [], int $page = 1, int $perPage = 25): array
+    {
+        $params = [];
+        $sql = 'SELECT ' . $this->selectColumns() . ' FROM `' . $this->table . '`';
+        $sql = $this->scopeWorkspace($sql, $workspaceId, $params);
+        $sql = $this->applyFilters($sql, $filters, $params);
+        $sql .= ' ORDER BY `created_at` DESC';
+        $sql = $this->applyPagination($sql, $page, $perPage);
+        return $this->fetchAll($sql, $params);
+    }
+
+    public function countByWorkspace(string $workspaceId, array $filters = []): int
+    {
+        $params = [];
+        $sql = 'SELECT COUNT(*) AS cnt FROM `' . $this->table . '`';
+        $sql = $this->scopeWorkspace($sql, $workspaceId, $params);
+        $sql = $this->applyFilters($sql, $filters, $params);
+        $row = $this->db->queryFirst($sql, $params);
+        return (int) ($row['cnt'] ?? 0);
+    }
+
+    public function findByStage(string $stageId, int $page = 1, int $perPage = 25): array
+    {
+        $params = [':pipeline_stage_id' => $stageId];
+        $sql = 'SELECT ' . $this->selectColumns() . ' FROM `' . $this->table . '`';
+        $sql .= ' WHERE `pipeline_stage_id` = :pipeline_stage_id';
+        $sql .= ' ORDER BY `created_at` DESC';
+        $sql = $this->applyPagination($sql, $page, $perPage);
+        return $this->fetchAll($sql, $params);
+    }
+
+    public function findByOwner(string $ownerId, int $page = 1, int $perPage = 25): array
+    {
+        $params = [':owner_id' => $ownerId];
+        $sql = 'SELECT ' . $this->selectColumns() . ' FROM `' . $this->table . '`';
+        $sql .= ' WHERE `owner_id` = :owner_id';
+        $sql .= ' ORDER BY `created_at` DESC';
+        $sql = $this->applyPagination($sql, $page, $perPage);
+        return $this->fetchAll($sql, $params);
+    }
+
+    public function pipelineValue(string $workspaceId): float
+    {
+        $params = [':workspace_id' => $workspaceId];
+        $sql = 'SELECT COALESCE(SUM(`value`), 0) AS total FROM `' . $this->table . '`';
+        $sql .= ' WHERE `workspace_id` = :workspace_id AND `pipeline_stage_id` NOT IN (';
+        $sql .= 'SELECT `id` FROM `pipeline_stages` WHERE `workspace_id` = :workspace_id AND `is_closed_won` = 1)';
+        $sql .= ' AND `pipeline_stage_id` NOT IN (';
+        $sql .= 'SELECT `id` FROM `pipeline_stages` WHERE `workspace_id` = :workspace_id AND `is_closed_lost` = 1)';
+        $row = $this->db->queryFirst($sql, $params);
+        return (float) ($row['total'] ?? 0);
+    }
+
+    public function countWonDeals(string $workspaceId): int
+    {
+        return $this->countByClosedStage($workspaceId, true);
+    }
+
+    public function countLostDeals(string $workspaceId): int
+    {
+        return $this->countByClosedStage($workspaceId, false);
+    }
+
+    protected function countByClosedStage(string $workspaceId, bool $won): int
+    {
+        $flag = $won ? 'is_closed_won' : 'is_closed_lost';
+        $params = [':workspace_id' => $workspaceId];
+        $sql = 'SELECT COUNT(*) AS cnt FROM `' . $this->table . '` d';
+        $sql .= ' JOIN `pipeline_stages` s ON s.`id` = d.`pipeline_stage_id`';
+        $sql .= ' WHERE d.`workspace_id` = :workspace_id AND s.`workspace_id` = :workspace_id AND s.`' . $flag . '` = 1';
+        $row = $this->db->queryFirst($sql, $params);
+        return (int) ($row['cnt'] ?? 0);
+    }
+}
