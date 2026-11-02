@@ -44,7 +44,7 @@ final class ContactsAdminPageTest extends IntegrationTestCase
         return ['op' => $op, AdminGuard::NONCE_FIELD => 'ok-' . $action] + $fields;
     }
 
-    private function count(string $workspaceId): int
+    private function countContacts(string $workspaceId): int
     {
         return $this->contactService()->countContacts($workspaceId);
     }
@@ -103,7 +103,7 @@ final class ContactsAdminPageTest extends IntegrationTestCase
         ]));
 
         $this->assertSame('created', $notice);
-        $this->assertSame(1, $this->count($this->workspaceId));
+        $this->assertSame(1, $this->countContacts($this->workspaceId));
     }
 
     public function testForeignOrganizationIdIsRejected(): void
@@ -115,8 +115,8 @@ final class ContactsAdminPageTest extends IntegrationTestCase
         ]));
 
         $this->assertSame('invalid_org', $notice);
-        $this->assertSame(0, $this->count($this->workspaceId));
-        $this->assertSame(0, $this->count($this->workspaceIdB));
+        $this->assertSame(0, $this->countContacts($this->workspaceId));
+        $this->assertSame(0, $this->countContacts($this->workspaceIdB));
     }
 
     public function testUnknownOrganizationIdIsRejected(): void
@@ -126,7 +126,7 @@ final class ContactsAdminPageTest extends IntegrationTestCase
         ]));
 
         $this->assertSame('invalid_org', $notice);
-        $this->assertSame(0, $this->count($this->workspaceId));
+        $this->assertSame(0, $this->countContacts($this->workspaceId));
     }
 
     public function testPostedWorkspaceIdIsIgnored(): void
@@ -135,8 +135,8 @@ final class ContactsAdminPageTest extends IntegrationTestCase
             'first_name' => 'Ws', 'last_name' => 'Forge', 'workspace_id' => $this->workspaceIdB,
         ]));
 
-        $this->assertSame(1, $this->count($this->workspaceId));
-        $this->assertSame(0, $this->count($this->workspaceIdB));
+        $this->assertSame(1, $this->countContacts($this->workspaceId));
+        $this->assertSame(0, $this->countContacts($this->workspaceIdB));
     }
 
     public function testForgedNonceCreatesNothing(): void
@@ -146,7 +146,7 @@ final class ContactsAdminPageTest extends IntegrationTestCase
             $this->fail('Expected AccessDeniedException');
         } catch (AccessDeniedException) {
         }
-        $this->assertSame(0, $this->count($this->workspaceId));
+        $this->assertSame(0, $this->countContacts($this->workspaceId));
     }
 
     public function testDeleteNonceCannotCreate(): void
@@ -169,7 +169,7 @@ final class ContactsAdminPageTest extends IntegrationTestCase
             $this->fail('Expected AccessDeniedException');
         } catch (AccessDeniedException) {
         }
-        $this->assertSame(1, $this->count($this->workspaceId));
+        $this->assertSame(1, $this->countContacts($this->workspaceId));
     }
 
     public function testDeleteOfAnotherWorkspacesContactIsNotFound(): void
@@ -179,7 +179,7 @@ final class ContactsAdminPageTest extends IntegrationTestCase
         $notice = $this->page('admin', 'admin')->handle($this->user(), $this->workspaceId, $this->form('delete', ['id' => (string) $c->id]));
 
         $this->assertSame('not_found', $notice);
-        $this->assertSame(1, $this->count($this->workspaceIdB));
+        $this->assertSame(1, $this->countContacts($this->workspaceIdB));
     }
 
     public function testDeleteInOwnWorkspace(): void
@@ -189,7 +189,7 @@ final class ContactsAdminPageTest extends IntegrationTestCase
         $notice = $this->page('admin')->handle($this->user(), $this->workspaceId, $this->form('delete', ['id' => (string) $c->id]));
 
         $this->assertSame('deleted', $notice);
-        $this->assertSame(0, $this->count($this->workspaceId));
+        $this->assertSame(0, $this->countContacts($this->workspaceId));
     }
 
     public function testInvalidInputIsRejected(): void
@@ -200,7 +200,7 @@ final class ContactsAdminPageTest extends IntegrationTestCase
         $this->assertSame('invalid', $page->handle($this->user(), $this->workspaceId, $this->form('create', ['first_name' => 'A', 'last_name' => 'B', 'linkedin_url' => 'javascript:alert(1)'])));
         $this->assertSame('invalid', $page->handle($this->user(), $this->workspaceId, $this->form('create', ['first_name' => str_repeat('a', 101), 'last_name' => 'B'])));
         $this->assertSame('invalid', $page->handle($this->user(), $this->workspaceId, $this->form('create', ['first_name' => ['x'], 'last_name' => 'B'])));
-        $this->assertSame(0, $this->count($this->workspaceId));
+        $this->assertSame(0, $this->countContacts($this->workspaceId));
     }
 
     public function testUnknownOperationIsDenied(): void
