@@ -15,9 +15,9 @@ interface DealRepositoryInterface extends CrudRepositoryInterface
 
     public function countByWorkspace(string $workspaceId, array $filters = []): int;
 
-    public function findByStage(string $stageId, int $page = 1, int $perPage = 25): array;
+    public function findByStage(string $workspaceId, string $stageId, int $page = 1, int $perPage = 25): array;
 
-    public function findByOwner(string $ownerId, int $page = 1, int $perPage = 25): array;
+    public function findByOwner(string $workspaceId, string $ownerId, int $page = 1, int $perPage = 25): array;
 
     public function pipelineValue(string $workspaceId): float;
 

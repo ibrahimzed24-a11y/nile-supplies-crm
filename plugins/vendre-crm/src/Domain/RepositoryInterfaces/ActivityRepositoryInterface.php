@@ -15,7 +15,7 @@ interface ActivityRepositoryInterface extends CrudRepositoryInterface
 
     public function countByWorkspace(string $workspaceId, array $filters = []): int;
 
-    public function findByRelated(string $relatedType, string $relatedId, int $page = 1, int $perPage = 25): array;
+    public function findByRelated(string $workspaceId, string $relatedType, string $relatedId, int $page = 1, int $perPage = 25): array;
 
-    public function findByOwner(string $ownerId, int $page = 1, int $perPage = 25): array;
+    public function findByOwner(string $workspaceId, string $ownerId, int $page = 1, int $perPage = 25): array;
 }

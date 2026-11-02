@@ -15,5 +15,5 @@ interface DuplicateMatchRepositoryInterface extends CrudRepositoryInterface
 
     public function findPending(string $workspaceId): array;
 
-    public function findByEntity(string $entityType, string $entityId): array;
+    public function findByEntity(string $workspaceId, string $entityType, string $entityId): array;
 }

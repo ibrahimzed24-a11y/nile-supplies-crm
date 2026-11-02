@@ -23,5 +23,5 @@ interface TaskRepositoryInterface extends CrudRepositoryInterface
 
     public function findCompleted(string $workspaceId, int $page = 1, int $perPage = 25): array;
 
-    public function findByOwner(string $ownerId, int $page = 1, int $perPage = 25): array;
+    public function findByOwner(string $workspaceId, string $ownerId, int $page = 1, int $perPage = 25): array;
 }

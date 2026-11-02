@@ -13,7 +13,7 @@ interface ResearchRecordRepositoryInterface extends CrudRepositoryInterface
 {
     public function findByWorkspace(string $workspaceId, array $filters = [], int $page = 1, int $perPage = 25): array;
 
-    public function findByRelated(string $relatedType, string $relatedId): array;
+    public function findByRelated(string $workspaceId, string $relatedType, string $relatedId): array;
 
     public function findByVerificationStatus(string $workspaceId, string $status): array;
 

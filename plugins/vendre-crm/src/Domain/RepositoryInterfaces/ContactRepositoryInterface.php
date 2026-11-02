@@ -15,7 +15,7 @@ interface ContactRepositoryInterface extends CrudRepositoryInterface
 
     public function countByWorkspace(string $workspaceId, array $filters = []): int;
 
-    public function findByOrganization(string $organizationId, int $page = 1, int $perPage = 25): array;
+    public function findByOrganization(string $workspaceId, string $organizationId, int $page = 1, int $perPage = 25): array;
 
     public function search(string $workspaceId, string $term, int $page = 1, int $perPage = 25): array;
 
