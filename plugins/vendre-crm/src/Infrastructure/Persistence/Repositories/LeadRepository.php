@@ -162,4 +162,15 @@ class LeadRepository extends BaseRepository implements LeadRepositoryInterface
         $sql = $this->applyPagination($sql, $page, $perPage);
         return $this->fetchAll($sql, $params);
     }
+
+    public function isActiveMember(string $workspaceId, string $userId): bool
+    {
+        if ($workspaceId === '' || $userId === '') {
+            return false;
+        }
+        return $this->db->queryFirst(
+            'SELECT 1 FROM `workspace_members` wm JOIN `workspaces` w ON w.`id` = wm.`workspace_id` WHERE wm.`workspace_id` = ? AND wm.`user_id` = ? AND w.`is_active` = 1 LIMIT 1',
+            [$workspaceId, $userId]
+        ) !== null;
+    }
 }

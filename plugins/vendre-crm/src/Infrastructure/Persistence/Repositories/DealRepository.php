@@ -7,6 +7,7 @@ namespace Vendre\Crm\Infrastructure\Persistence\Repositories;
 use Vendre\Crm\Domain\Entities\Deal;
 use Vendre\Crm\Domain\RepositoryInterfaces\DealRepositoryInterface;
 use Vendre\Crm\Infrastructure\Persistence\Database;
+use Vendre\Crm\Infrastructure\Persistence\InvalidRelationshipException;
 
 class DealRepository extends BaseRepository implements DealRepositoryInterface
 {
@@ -21,6 +22,34 @@ class DealRepository extends BaseRepository implements DealRepositoryInterface
     ];
     /** @var array<string, string> */
     protected array $workspaceReferences = ['pipeline_stage_id' => 'pipeline_stages', 'organization_id' => 'organizations', 'contact_id' => 'contacts', 'lead_id' => 'leads'];
+
+    /**
+     * A stage is required, linked records must be in the deal's workspace (parent
+     * check), and when both an organization and a contact are set the contact must
+     * belong to that organization (same rule as leads).
+     *
+     * @param array<string, mixed> $values
+     */
+    protected function assertReferencesInWorkspace(array $values, string $workspaceId): void
+    {
+        if ((string) ($values['pipeline_stage_id'] ?? '') === '') {
+            throw new InvalidRelationshipException('A deal needs a pipeline stage.');
+        }
+        parent::assertReferencesInWorkspace($values, $workspaceId);
+        $orgId = (string) ($values['organization_id'] ?? '');
+        $contactId = (string) ($values['contact_id'] ?? '');
+        if ($orgId === '' || $contactId === '') {
+            return;
+        }
+        $row = $this->db->queryFirst(
+            'SELECT `organization_id` FROM `contacts` WHERE `id` = ? AND `workspace_id` = ? LIMIT 1',
+            [$contactId, $workspaceId]
+        );
+        $contactOrg = (string) ($row['organization_id'] ?? '');
+        if ($contactOrg !== '' && $contactOrg !== $orgId) {
+            throw new InvalidRelationshipException('The contact does not belong to the selected organization.');
+        }
+    }
 
     protected function buildEntity(array $row): object
     {
