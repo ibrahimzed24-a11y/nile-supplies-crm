@@ -207,6 +207,43 @@ class Database
         $this->getPdo()->rollBack();
     }
 
+    private int $txDepth = 0;
+
+    /**
+     * Run $work in one transaction: it commits when $work returns and rolls back
+     * every write when $work throws. A nested call joins the outer transaction and
+     * only the outermost call commits or rolls back. It uses beginTransaction(),
+     * commit() and rollBack(), so the PDO connection and the $wpdb adapter
+     * (START TRANSACTION / COMMIT / ROLLBACK) behave the same way.
+     */
+    public function transactional(callable $work): mixed
+    {
+        if ($this->txDepth > 0) {
+            $this->txDepth++;
+            try {
+                return $work();
+            } finally {
+                $this->txDepth--;
+            }
+        }
+        $this->beginTransaction();
+        $this->txDepth = 1;
+        try {
+            $result = $work();
+            $this->txDepth = 0;
+            $this->commit();
+            return $result;
+        } catch (\Throwable $e) {
+            $this->txDepth = 0;
+            try {
+                $this->rollBack();
+            } catch (\Throwable) {
+                // keep the original error
+            }
+            throw $e;
+        }
+    }
+
     /**
      * Quote an identifier (table/column name) safely for MySQL.
      */
