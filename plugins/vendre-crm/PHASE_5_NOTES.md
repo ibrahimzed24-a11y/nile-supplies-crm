@@ -129,5 +129,35 @@
 - Run #21 (commit 03eb6b0, run 41490805161): Success. Lint passed. PHPUnit OK (268 tests, 771 assertions). MySQL smoke step passed on the real CI MySQL service with 0 FAIL lines: stage with Deal rejected, stage and Deal unchanged, foreign stage rejected without Deal count, foreign stage and its Deal unchanged, unused stage deleted, conversion rollback on injected failure (no Deal left, Lead not converted), View Only denied at service level with nothing written.
 - Remaining risks: the smoke covers the repository and LeadService layers on MySQL, not the browser screens on MySQL; the page-level permission check for stage deletion is covered by SQLite PHPUnit only; the CI log viewer lazy-loads lines, so the PASS lines were read from the rendered log, not from a downloaded log file.
 
+## Batch 5e: Duplicate Management
+
+Gaps found before this batch (all in plugins/vendre-crm):
+- src/Application/Services/DuplicateDetectionService.php found matches for one record but had no workspace-wide list of candidate pairs, and resolveDuplicate accepted any status string.
+- src/Presentation/Api/DuplicateController.php (REST) could only mark a match reviewed or dismissed; nothing merged two records, so a duplicate could only be deleted by hand, leaving its leads, deals, activities, tasks, notes and research pointing at nothing.
+- There was no Duplicates admin screen and no admin-post handler.
+
+What was added:
+- DuplicateMergeService (+ DuplicateMergeException): candidates() lists pairs of the active workspace only, built from the existing approved rules (normalised email, phone/WhatsApp, website domain, organization name, contact full name), reading at most 500 records of a type. merge() runs in one Database::transactional call on the WordPress adapter.
+- DuplicatesPage + menu, render and admin_post_vendre_duplicate handler in vendre-crm.php.
+
+Merge policy:
+- The user picks the surviving record explicitly (Keep A / Keep B); nothing is chosen automatically.
+- Types: contact and organization only. The workspace comes from the trusted session, never from the form. Both ids are loaded with workspace_id = ? (FOR UPDATE on MySQL, in sorted id order); a missing id and an id of another workspace give the same not_found answer, so a foreign id is never confirmed.
+- Survivor values always win. An empty survivor field is filled from the merged record; a field where both have different values keeps the survivor value and the dropped value is listed in the audit entry as a conflict. Notes are appended, tags are unioned.
+- Reassigned in the same transaction: contact -> leads.contact_id, deals.contact_id; organization -> contacts, leads, deals .organization_id; both -> activities, tasks, notes, research_records (related_type + related_id). Open duplicate_matches between the two are closed as merged (a status users cannot set by hand). The merged record is deleted (must delete exactly 1 row) and one audit_logs entry with action merge is written.
+- Any failure, including the audit write, rolls the whole merge back. A repeated merge finds the merged id gone and is refused with nothing changed; merging a record with itself is refused.
+- Permission: merge is owner/admin only (Roles has no merge action, so manager, sales and view_only are denied by the service); the admin-post handler also needs vendre_manage_workspaces and the merge-specific nonce vendre_duplicate_merge. View Only (and manager, sales) see the list with no forms and no nonce.
+
+Tests:
+- tests/Integration/DuplicateMergeTest.php: contact and organization merge with every related table, conflicts, rollback on injected audit failure (connection reusable afterwards), foreign and missing ids, workspace-scoped candidates, repeated merge both ways, self merge, unknown type, role matrix, non-members/anonymous, merged status not settable by hand.
+- tests/Integration/DuplicatesAdminPageTest.php: escaping and workspace scoping, read-only list for view_only/sales/manager, denied workspace, missing/wrong nonce, role denial on post, session workspace beats a form field, cross-workspace ids, repeated post, same record, bad type, unknown operation.
+- tests/ci/wp-mysql-smoke.php: Batch 5e block on the real MySQL service (15 checks): workspace-scoped candidates, injected failure rolls back merged contact, lead, deal, activity, note and survivor fields; cross-workspace ids refused with the foreign contact and lead untouched; view_only and manager refused; commit moves all related records and fills the empty field; one audit entry; repeated merge refused both ways with nothing changed.
+
+CI (vendre-crm plugin checks):
+- Run #23 (41495107686, 15e83ba): failure. PHP fatal: the test helper count() overrode PHPUnit's final TestCase::count(). Renamed to countRows().
+- Run #24 (41495353850, 74e30d2): failure. 289 tests, 875 assertions, 1 failure: DuplicatesAdminPageTest::testRepeatedPostSameRecordAndBadTypeGiveNotices got not_found for a bad type, because the test form helper used defaults + extras, so the default type contact won. Fixed the helper to extras + defaults (test bug, not a code bug).
+- Run #25 (41498910687, c9f86e4): success. Lint passed; PHPUnit OK (289 tests, 876 assertions); MySQL smoke 84 PASS, 0 FAIL, including the 15 Batch 5e merge checks. The PASS lines were read from the job's raw log.
+- Remaining risks: the admin screen itself is covered by SQLite PHPUnit only, not on MySQL; candidates read at most 500 records per type; organization merge is covered on SQLite, the MySQL smoke merges contacts.
+
 ## Not yet done (next batches)
-Screens for Duplicates, Search, CSV import and Reports, each built on AdminGuard in the same pattern. The Tasks screen is in progress with another agent.
+Screens for Search, CSV import and Reports, each built on AdminGuard in the same pattern. The Tasks screen is in progress with another agent and was not touched in Batch 5e. Recommended next: Search (read-only, workspace-scoped, no writes).
