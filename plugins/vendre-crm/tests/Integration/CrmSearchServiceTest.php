@@ -154,8 +154,8 @@ final class CrmSearchServiceTest extends IntegrationTestCase
     public function testEveryRoleThatMayViewSeesTheSameResultsAndUnknownRolesAreRefused(): void
     {
         foreach (['owner', 'admin', 'manager', 'sales', 'view_only'] as $i => $role) {
-            $this->member('user-' . $role, $this->workspaceId, $role);
-            $r = $this->search->search($this->workspaceId, 'user-' . $role, 'zephyr');
+            $this->member('u-' . $role, $this->workspaceId, $role);
+            $r = $this->search->search($this->workspaceId, 'u-' . $role, 'zephyr');
             $this->assertSame(7, count($this->ids($r)), $role);
         }
 
