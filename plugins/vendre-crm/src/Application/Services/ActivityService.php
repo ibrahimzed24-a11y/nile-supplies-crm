@@ -36,7 +36,18 @@ class ActivityService
 
     public function createActivity(string $workspaceId, array $raw, ?string $userId = null, ?string $ip = null): Activity
     {
-        $data = ActivityData::fromArray($raw);
+        // Owner, author and workspace come from the caller, never from the input.
+        unset($raw['owner_id'], $raw['created_by'], $raw['workspace_id']);
+        foreach (['activity_type', 'related_type', 'related_id', 'date_time', 'outcome', 'notes'] as $key) {
+            if (isset($raw[$key]) && !is_string($raw[$key])) {
+                throw new \InvalidArgumentException('Invalid activity input.');
+            }
+        }
+        try {
+            $data = ActivityData::fromArray($raw);
+        } catch (\Exception) {
+            throw new \InvalidArgumentException('Invalid date and time.');
+        }
         $this->validateActivity($data);
 
         $entity = new Activity(
@@ -48,8 +59,8 @@ class ActivityService
             $data->dateTime,
             $data->outcome,
             $data->notes,
-            $data->ownerId,
-            $data->createdBy ?? $userId,
+            $userId,
+            $userId,
             new \DateTimeImmutable(),
         );
 
@@ -81,6 +92,9 @@ class ActivityService
         $allowed = ['call', 'meeting', 'followup', 'email', 'note', 'other'];
         if (!in_array($data->activityType, $allowed, true)) {
             throw new \InvalidArgumentException('Invalid activity type.');
+        }
+        if (!in_array($data->relatedType, ['organization', 'contact', 'lead', 'deal'], true)) {
+            throw new \InvalidArgumentException('Invalid related record type.');
         }
         if ($data->relatedType === '' || $data->relatedId === '') {
             throw new \InvalidArgumentException('Related record is required.');
