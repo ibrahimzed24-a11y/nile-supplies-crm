@@ -33,5 +33,14 @@
 - `OrganizationRepository::deleteInWorkspace` refuses to delete an organization that contacts, leads or deals still reference (DeletionBlockedException with counts, fixed safe message).
 - Tests: `tests/Integration/ContactsAdminPageTest.php` (incl. foreign organization_id), `tests/Integration/OrganizationDeletionGuardTest.php`, and a MySQL smoke section in `tests/ci/wp-mysql-smoke.php` (delete refused, organization and contact remain, message safe).
 
+## Batch 3: Leads
+- `src/Presentation/Admin/LeadsPage.php`: list, search, create, delete on AdminGuard, same pattern as Contacts.
+  - Organization and contact selects list only the active workspace; a posted organization_id or contact_id from another workspace is refused (`invalid_org`, `invalid_contact`).
+  - A new lead may start as new, researching, contacted, qualified or unqualified; `converted` is only set by converting to a deal.
+  - Website must be http(s), email must be valid, lengths are limited.
+  - Deleting a converted lead is refused (`blocked`) instead of failing.
+- `vendre-crm.php`: "Leads" submenu (cap `vendre_read`) and the `admin_post_vendre_lead` handler, same checks as Contacts.
+- Tests: `tests/Integration/LeadsAdminPageTest.php` (17 tests).
+
 ## Not yet done (next batches)
-Screens for Leads, Deals, Pipeline, Activities, Tasks, Research, Duplicates, Search, CSV import and Reports, each built on AdminGuard in the same pattern.
+Screens for Deals, Pipeline, Activities, Tasks, Research, Duplicates, Search, CSV import and Reports, each built on AdminGuard in the same pattern.
