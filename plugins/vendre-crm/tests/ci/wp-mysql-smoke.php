@@ -8,7 +8,9 @@ declare(strict_types=1);
 use Vendre\Crm\Domain\Entities\Organization;
 use Vendre\Crm\Domain\Entities\User;
 use Vendre\Crm\Domain\Entities\Workspace;
+use Vendre\Crm\Infrastructure\Persistence\Database;
 use Vendre\Crm\Infrastructure\Persistence\DeletionBlockedException;
+use Vendre\Crm\Infrastructure\Persistence\Migrations\MigrationRunner;
 use Vendre\Crm\Infrastructure\Persistence\Repositories\OrganizationRepository;
 use Vendre\Crm\Infrastructure\WordPress\WpDatabase;
 use Vendre\Crm\Infrastructure\WordPress\WpMigrationRunner;
@@ -110,6 +112,10 @@ $orgs = new OrganizationRepository($db);
 $orgs->save(new Organization(null, 'ws-a', 'Acme Corp', null, null, null, null, null, null, null, null, null, null, [], '7', null, $now));
 $check('cross-workspace: ws-a organization not listed in ws-b', $orgs->findByWorkspace('ws-b') === []);
 $check('ws-a lists its organization', count($orgs->findByWorkspace('ws-a')) === 1);
+$orgAId = (string) $orgs->findByWorkspace('ws-a')[0]->id;
+$check('scoped find: ws-b cannot read the ws-a organization', $orgs->findInWorkspace('ws-b', $orgAId) === null);
+$check('scoped find: ws-a reads its organization', $orgs->findInWorkspace('ws-a', $orgAId) !== null);
+$check('scoped delete: ws-b cannot delete the ws-a organization', $orgs->deleteInWorkspace('ws-b', $orgAId) === false);
 $forged = "ws-b' OR '1'='1";
 $check('manipulated workspace id: no membership', !$perm->isMember('7', $forged));
 $check('manipulated workspace id: no rows', $orgs->findByWorkspace($forged) === []);
@@ -159,5 +165,21 @@ $db->execute("UPDATE workspaces SET is_active = 1 WHERE id = 'ws-a'");
 $db->execute("DELETE FROM workspace_members WHERE id = 'm-1'");
 $check('membership removed: no access to ws-a', !$perm->isMember('7', 'ws-a') && !$perm->can($user, 'view', 'lead', $wsA));
 $check('empty workspace ws-b can be deleted', $db->deleteWorkspace('ws-b') === 1);
+
+
+// Engine MigrationRunner (standalone PDO, unprefixed tables) in its own CI database.
+try {
+    $pdo->exec('CREATE DATABASE IF NOT EXISTS vendre_engine_ci');
+    $engineDsn = (string) preg_replace('/dbname=[^;]+/', 'dbname=vendre_engine_ci', (string) getenv('VENDRE_CI_DB_DSN'));
+    $engineDb = new Database(['dsn' => $engineDsn, 'username' => (string) getenv('VENDRE_CI_DB_USER'), 'password' => (string) getenv('VENDRE_CI_DB_PASS')]);
+    $engine = new MigrationRunner($engineDb, dirname(__DIR__, 2) . '/src/Infrastructure/Persistence/Migrations');
+    $check('engine runner: 16 migrations applied', count($engine->run()) === 16);
+    $check('engine runner: second run applies nothing', $engine->run() === []);
+    $wsTable = $engineDb->getPdo()->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'workspaces'")->fetchColumn();
+    $check('engine runner: workspaces table created (file starts with a comment)', (int) $wsTable === 1);
+} catch (Throwable $e) {
+    echo 'engine runner error: ' . $e->getMessage() . PHP_EOL;
+    $check('engine runner on MySQL', false);
+}
 
 exit($failed === 0 ? 0 : 1);
