@@ -60,8 +60,7 @@ class TaskService
 
     public function createTask(string $workspaceId, array $raw, ?string $userId = null, ?string $ip = null): Task
     {
-        $data = TaskData::fromArray($raw);
-        $this->validateTask($data);
+        $data = $this->taskData($raw);
 
         $entity = new Task(
             null,
@@ -73,9 +72,9 @@ class TaskService
             $data->status,
             $data->relatedType,
             $data->relatedId,
-            $data->ownerId,
+            $userId,
             null,
-            $data->createdBy ?? $userId,
+            $userId,
             new \DateTimeImmutable(),
         );
 
@@ -97,8 +96,7 @@ class TaskService
         }
 
         $old = $this->entityToArray($existing);
-        $data = TaskData::fromArray($raw);
-        $this->validateTask($data);
+        $data = $this->taskData($raw);
 
         $completedAt = $existing->completedAt;
         if ($data->status === 'completed' && $existing->status !== 'completed') {
@@ -117,16 +115,43 @@ class TaskService
             $data->status,
             $data->relatedType,
             $data->relatedId,
-            $data->ownerId,
+            $existing->ownerId,
             $completedAt,
             $existing->createdBy,
-            $data->updatedBy ?? $userId,
             $existing->createdAt,
             new \DateTimeImmutable(),
         );
 
         $this->taskRepo->save($entity);
         $this->auditRepo->log($workspaceId, $userId ?? 'system', 'update', 'task', $id, $old, $this->entityToArray($entity), $ip);
+        return $entity;
+    }
+
+    public function completeTask(string $workspaceId, string $id, ?string $userId = null, ?string $ip = null): ?Task
+    {
+        $existing = $this->getTask($workspaceId, $id);
+        if ($existing === null || $existing->status === 'completed') {
+            return $existing;
+        }
+        $now = new \DateTimeImmutable();
+        $entity = new Task(
+            $id,
+            $workspaceId,
+            $existing->title,
+            $existing->description,
+            $existing->dueDate,
+            $existing->priority,
+            'completed',
+            $existing->relatedType,
+            $existing->relatedId,
+            $existing->ownerId,
+            $now,
+            $existing->createdBy,
+            $existing->createdAt,
+            $now,
+        );
+        $this->taskRepo->save($entity);
+        $this->auditRepo->log($workspaceId, $userId ?? 'system', 'update', 'task', $id, $this->entityToArray($existing), $this->entityToArray($entity), $ip);
         return $entity;
     }
 
@@ -141,6 +166,31 @@ class TaskService
             $this->auditRepo->log($workspaceId, $userId ?? 'system', 'delete', 'task', $id, $this->entityToArray($existing), null, $ip);
         }
         return $result;
+    }
+
+    /**
+     * Owner, author and workspace come from the caller, never from the input.
+     *
+     * @param array<string, mixed> $raw
+     */
+    private function taskData(array $raw): TaskData
+    {
+        unset($raw['owner_id'], $raw['created_by'], $raw['updated_by'], $raw['workspace_id']);
+        foreach (['title', 'description', 'due_date', 'priority', 'status', 'related_type', 'related_id'] as $key) {
+            if (isset($raw[$key]) && !is_string($raw[$key])) {
+                throw new \InvalidArgumentException('Invalid task input.');
+            }
+        }
+        $due = (string) ($raw['due_date'] ?? '');
+        if ($due !== '') {
+            if (preg_match('/^(\d{4})-(\d{2})-(\d{2})( \d{2}:\d{2}(:\d{2})?)?$/', $due, $m) !== 1
+                || !checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+                throw new \InvalidArgumentException('Invalid due date.');
+            }
+        }
+        $data = TaskData::fromArray($raw);
+        $this->validateTask($data);
+        return $data;
     }
 
     private function validateTask(TaskData $data): void
