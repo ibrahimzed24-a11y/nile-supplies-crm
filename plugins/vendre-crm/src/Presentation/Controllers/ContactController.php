@@ -69,7 +69,7 @@ class ContactController extends Controller
         if ($c === null) {
             return $this->redirect('/contacts', 'Contact not found.');
         }
-        $related = $this->contactService->findContactsByOrganization($c->organizationId ?? '');
+        $related = $this->contactService->findContactsByOrganization($ws, $c->organizationId ?? '');
         return $this->view('contacts/show.php', ['page_title' => 'Contact', 'contact' => $c, 'related' => $related]);
     }
 

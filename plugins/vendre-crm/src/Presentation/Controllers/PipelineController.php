@@ -75,7 +75,7 @@ class PipelineController extends Controller
         foreach ($stages as $stage) {
             $columns[$stage->id] = [
                 'stage' => $stage,
-                'deals' => $this->dealService->findDealsByStage($stage->id ?? '', 1, 100),
+                'deals' => $this->dealService->findDealsByStage($ws, $stage->id ?? '', 1, 100),
             ];
         }
         return $this->view('pipeline/kanban.php', ['page_title' => 'Pipeline Kanban', 'columns' => $columns, 'stages' => $stages]);
