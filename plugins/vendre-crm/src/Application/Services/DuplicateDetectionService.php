@@ -30,10 +30,10 @@ class DuplicateDetectionService
      * @param array<string, string|null> $candidate e.g. ['name'=>.., 'website'=>.., 'business_email'=>.., 'phone'=>..]
      * @return list<DuplicateMatch>
      */
-    public function findOrganizationDuplicates(string $workspaceId, string $excludeId, array $candidate): array
+    public function findOrganizationDuplicates(string $workspaceId, string $excludeId, array $candidate, ?array $pool = null): array
     {
         $matches = [];
-        $orgs = $this->orgRepo->findByWorkspace($workspaceId, [], 1, 1000);
+        $orgs = $pool ?? $this->orgRepo->findByWorkspace($workspaceId, [], 1, 1000);
 
         $websiteDomain = $this->extractDomain($candidate['website'] ?? null);
         $normEmail = $this->normalizeEmail($candidate['business_email'] ?? null);
@@ -93,10 +93,10 @@ class DuplicateDetectionService
      * @param array<string, string|null> $candidate
      * @return list<DuplicateMatch>
      */
-    public function findContactDuplicates(string $workspaceId, string $excludeId, array $candidate): array
+    public function findContactDuplicates(string $workspaceId, string $excludeId, array $candidate, ?array $pool = null): array
     {
         $matches = [];
-        $contacts = $this->contactRepo->findByWorkspace($workspaceId, [], 1, 1000);
+        $contacts = $pool ?? $this->contactRepo->findByWorkspace($workspaceId, [], 1, 1000);
 
         $normEmail = $this->normalizeEmail($candidate['email'] ?? null);
         $normPhone = $this->normalizePhone($candidate['phone'] ?? null);
@@ -182,6 +182,9 @@ class DuplicateDetectionService
 
     public function resolveDuplicate(string $workspaceId, string $duplicateId, string $status, ?string $reviewedBy = null, ?string $ip = null): bool
     {
+        if (!in_array($status, ['pending', 'reviewed', 'dismissed'], true)) {
+            throw new \InvalidArgumentException('A review status is pending, reviewed or dismissed; "merged" is set only by a merge.');
+        }
         $dup = $this->duplicateRepo->findInWorkspace($workspaceId, $duplicateId);
         if ($dup === null || $dup->workspaceId !== $workspaceId) {
             return false;
@@ -203,6 +206,68 @@ class DuplicateDetectionService
         );
         $this->duplicateRepo->save($entity);
         return true;
+    }
+
+    public const CANDIDATE_LIMIT = 500;
+
+    /**
+     * Candidate pairs of the workspace, from the same rules as the finders above.
+     * Reads at most CANDIDATE_LIMIT records of the type and only of this workspace.
+     *
+     * @return list<array{type: string, a_id: string, b_id: string, a_label: string, b_label: string, field: string, value: string}>
+     */
+    public function candidatePairs(string $workspaceId, string $type): array
+    {
+        $isOrg = $type === 'organization';
+        if (!$isOrg && $type !== 'contact') {
+            return [];
+        }
+        $pool = [];
+        for ($page = 1; $page <= intdiv(self::CANDIDATE_LIMIT, 100); $page++) {
+            $rows = $isOrg
+                ? $this->orgRepo->findByWorkspace($workspaceId, [], $page, 100)
+                : $this->contactRepo->findByWorkspace($workspaceId, [], $page, 100);
+            foreach ($rows as $row) {
+                if ($row->workspaceId === $workspaceId && $row->id !== null) {
+                    $pool[] = $row;
+                }
+            }
+            if (count($rows) < 100) {
+                break;
+            }
+        }
+        $labels = [];
+        foreach ($pool as $r) {
+            $labels[$r->id] = $isOrg ? $r->name : $r->fullName();
+        }
+        $pairs = [];
+        foreach ($pool as $r) {
+            if ($isOrg) {
+                $candidate = ['id' => $r->id, 'name' => $r->name, 'website' => $r->website, 'business_email' => $r->businessEmail, 'phone' => $r->phone];
+                $found = $this->findOrganizationDuplicates($workspaceId, $r->id, $candidate, $pool);
+            } else {
+                $candidate = ['id' => $r->id, 'first_name' => $r->firstName, 'last_name' => $r->lastName, 'email' => $r->email, 'phone' => $r->phone, 'whatsapp' => $r->whatsapp];
+                $found = $this->findContactDuplicates($workspaceId, $r->id, $candidate, $pool);
+            }
+            foreach ($found as $match) {
+                $ids = [$r->id, $match->matchedId];
+                sort($ids, SORT_STRING);
+                $key = $ids[0] . '|' . $ids[1];
+                if (isset($pairs[$key])) {
+                    continue;
+                }
+                $pairs[$key] = [
+                    'type' => $type,
+                    'a_id' => $ids[0],
+                    'b_id' => $ids[1],
+                    'a_label' => (string) ($labels[$ids[0]] ?? ''),
+                    'b_label' => (string) ($labels[$ids[1]] ?? ''),
+                    'field' => $match->matchField,
+                    'value' => $match->matchValue,
+                ];
+            }
+        }
+        return array_values($pairs);
     }
 
     private function normalizeEmail(?string $email): ?string
