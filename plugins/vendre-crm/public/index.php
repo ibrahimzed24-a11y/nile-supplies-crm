@@ -93,7 +93,7 @@ $container->set('contact_service', function (Container $c) {
     return new \Vendre\Crm\Application\Services\ContactService($c->get('contact_repo'), $c->get('audit_repo'));
 });
 $container->set('lead_service', function (Container $c) {
-    return new \Vendre\Crm\Application\Services\LeadService($c->get('lead_repo'), $c->get('deal_repo'), $c->get('audit_repo'));
+    return new \Vendre\Crm\Application\Services\LeadService($c->get('lead_repo'), $c->get('deal_repo'), $c->get('audit_repo'), $c->get('db'));
 });
 $container->set('deal_service', function (Container $c) {
     return new \Vendre\Crm\Application\Services\DealService($c->get('deal_repo'), $c->get('audit_repo'));
