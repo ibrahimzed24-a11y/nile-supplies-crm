@@ -118,7 +118,8 @@ abstract class IntegrationTestCase extends TestCase
         return new LeadService(
             new LeadRepository($this->db),
             new DealRepository($this->db),
-            new AuditLogRepository($this->db)
+            new AuditLogRepository($this->db),
+            $this->db
         );
     }
 
