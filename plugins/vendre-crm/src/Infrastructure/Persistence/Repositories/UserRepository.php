@@ -113,6 +113,7 @@ class UserRepository extends BaseRepository implements AuthRepositoryInterface
 
     public function deleteUser(string $userId): void
     {
-        $this->db->execute('DELETE FROM `users` WHERE `id` = ?', [$userId]);
+        // Refused with DeletionBlockedException while records still point at the user.
+        $this->db->deleteUser($userId);
     }
 }
