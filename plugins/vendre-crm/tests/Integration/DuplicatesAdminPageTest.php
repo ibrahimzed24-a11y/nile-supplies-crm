@@ -56,7 +56,7 @@ final class DuplicatesAdminPageTest extends IntegrationTestCase
     /** @return array<string, string> */
     private function form(string $survivor, string $merged, array $extra = []): array
     {
-        return ['op' => 'merge', 'type' => 'contact', 'survivor_id' => $survivor, 'merged_id' => $merged, AdminGuard::NONCE_FIELD => 'ok-' . DuplicatesPage::ACTION_MERGE] + $extra;
+        return $extra + ['op' => 'merge', 'type' => 'contact', 'survivor_id' => $survivor, 'merged_id' => $merged, AdminGuard::NONCE_FIELD => 'ok-' . DuplicatesPage::ACTION_MERGE];
     }
 
     public function testAdminSeesMergeFormsAndOnlyThisWorkspace(): void
