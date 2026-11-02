@@ -1,0 +1,54 @@
+<?php
+/**
+ * wp-config for the private VENDRE staging site (development only).
+ * Database credentials come from the Vercel project's environment variables.
+ */
+$env = static function (string $key, string $default = ''): string {
+    $value = getenv($key);
+    return $value === false || $value === '' ? $default : $value;
+};
+
+$databaseUrl = $env('DATABASE_URL', $env('TIDB_DATABASE_URL'));
+if ($databaseUrl !== '') {
+    $parts = parse_url($databaseUrl);
+    define('DB_NAME', ltrim($parts['path'] ?? '', '/') ?: 'test');
+    define('DB_USER', urldecode($parts['user'] ?? ''));
+    define('DB_PASSWORD', urldecode($parts['pass'] ?? ''));
+    define('DB_HOST', ($parts['host'] ?? 'localhost') . ':' . ($parts['port'] ?? 4000));
+} else {
+    define('DB_NAME', $env('TIDB_DATABASE', $env('DB_NAME', 'test')));
+    define('DB_USER', $env('TIDB_USER', $env('DB_USER')));
+    define('DB_PASSWORD', $env('TIDB_PASSWORD', $env('DB_PASSWORD')));
+    define('DB_HOST', $env('TIDB_HOST', $env('DB_HOST', 'localhost')) . ':' . $env('TIDB_PORT', $env('DB_PORT', '4000')));
+}
+define('DB_CHARSET', 'utf8mb4');
+define('DB_COLLATE', '');
+// TiDB Cloud only accepts TLS connections.
+define('MYSQL_CLIENT_FLAGS', MYSQLI_CLIENT_SSL);
+
+// Salts derived from a secret environment value, so none is stored in Git.
+$saltSeed = $env('WP_SALT_SEED', DB_PASSWORD . DB_HOST);
+foreach (['AUTH_KEY', 'SECURE_AUTH_KEY', 'LOGGED_IN_KEY', 'NONCE_KEY', 'AUTH_SALT', 'SECURE_AUTH_SALT', 'LOGGED_IN_SALT', 'NONCE_SALT'] as $saltName) {
+    define($saltName, hash('sha256', $saltSeed . '|' . $saltName));
+}
+
+if (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') {
+    $_SERVER['HTTPS'] = 'on';
+}
+$host = $_SERVER['HTTP_HOST'] ?? 'vendre.nilesupplies.com';
+define('WP_HOME', 'https://' . $host);
+define('WP_SITEURL', 'https://' . $host);
+
+$table_prefix = 'wp_';
+define('WP_ENVIRONMENT_TYPE', 'staging');
+define('WP_DEBUG', $env('WP_DEBUG') === '1');
+define('WP_DEBUG_DISPLAY', WP_DEBUG);
+define('DISABLE_WP_CRON', true);
+define('AUTOMATIC_UPDATER_DISABLED', true);
+define('DISALLOW_FILE_EDIT', true);
+define('DISALLOW_FILE_MODS', true);
+
+if (!defined('ABSPATH')) {
+    define('ABSPATH', __DIR__ . '/');
+}
+require_once ABSPATH . 'wp-settings.php';

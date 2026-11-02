@@ -1,0 +1,216 @@
+<?php
+/**
+ * Plugin Name: VENDRE Staging Tools
+ * Description: Development-only helpers for the private VENDRE staging site: login wall, test data, test users, owner password-setup link.
+ */
+
+if (!defined('ABSPATH')) {
+    exit;
+}
+
+// Private staging: nothing is visible without a WordPress login.
+add_action('template_redirect', static function (): void {
+    if (!is_user_logged_in()) {
+        auth_redirect();
+    }
+});
+add_filter('rest_authentication_errors', static function ($result) {
+    if (!empty($result) || is_user_logged_in()) {
+        return $result;
+    }
+    return new WP_Error('rest_login_required', 'Login required.', ['status' => 401]);
+});
+add_filter('pre_option_blog_public', static fn () => '0');
+add_action('send_headers', static function (): void {
+    header('X-Robots-Tag: noindex, nofollow');
+});
+
+add_action('admin_menu', static function (): void {
+    add_management_page('VENDRE Staging', 'VENDRE Staging', 'manage_options', 'vendre-staging', 'vendre_staging_page');
+});
+
+// Switch back from a test user to the owner who switched.
+add_action('init', static function (): void {
+    if (!isset($_GET['vendre_switch_back']) || empty($_COOKIE['vendre_staging_back'])) {
+        return;
+    }
+    [$ownerId, $mac] = array_pad(explode('|', (string) $_COOKIE['vendre_staging_back'], 2), 2, '');
+    if (!hash_equals(wp_hash('vendre_back|' . $ownerId), $mac) || !user_can((int) $ownerId, 'manage_options')) {
+        return;
+    }
+    wp_clear_auth_cookie();
+    wp_set_current_user((int) $ownerId);
+    wp_set_auth_cookie((int) $ownerId);
+    setcookie('vendre_staging_back', '', time() - 3600, COOKIEPATH, COOKIE_DOMAIN, true, true);
+    wp_safe_redirect(admin_url('tools.php?page=vendre-staging'));
+    exit;
+});
+add_action('admin_bar_menu', static function ($bar): void {
+    if (!empty($_COOKIE['vendre_staging_back'])) {
+        $bar->add_node(['id' => 'vendre-back', 'title' => 'Switch back to owner', 'href' => add_query_arg('vendre_switch_back', '1', admin_url())]);
+    }
+}, 100);
+
+function vendre_staging_mirror(int $wpUserId): void
+{
+    if (!function_exists('vendre_crm_db')) {
+        return;
+    }
+    $auth = new \Vendre\Crm\Infrastructure\WordPress\WpAuthRepository(vendre_crm_db());
+    $user = $auth->findById((string) $wpUserId);
+    if ($user !== null) {
+        $auth->syncMirror($user);
+    }
+}
+
+function vendre_staging_member(string $workspaceId, int $userId, string $role): void
+{
+    global $wpdb;
+    $wpdb->query($wpdb->prepare(
+        'INSERT IGNORE INTO `workspace_members` (`id`, `workspace_id`, `user_id`, `role`) VALUES (%s, %s, %s, %s)',
+        wp_generate_uuid4(), $workspaceId, (string) $userId, $role
+    ));
+}
+
+function vendre_staging_insert(string $table, array $row, array &$log): string
+{
+    global $wpdb;
+    $row = ['id' => wp_generate_uuid4()] + $row;
+    if ($wpdb->insert($table, $row) === false) {
+        $log[] = "Insert into {$table} failed: " . $wpdb->last_error;
+    }
+    return $row['id'];
+}
+
+function vendre_staging_seed(): array
+{
+    global $wpdb;
+    $log = [];
+    $owner = get_current_user_id();
+    get_userdata($owner)->add_role('vendre_owner');
+    vendre_staging_mirror($owner);
+
+    $ids = [];
+    foreach (['vendre-sales' => ['VENDRE Sales', 'VND'], 'agency-sales' => ['Agency Sales', 'AGY']] as $slug => [$name, $code]) {
+        $id = $wpdb->get_var($wpdb->prepare('SELECT `id` FROM `workspaces` WHERE `slug` = %s', $slug));
+        if (!$id) {
+            $id = vendre_staging_insert('workspaces', ['name' => $name, 'slug' => $slug, 'code' => $code, 'is_active' => 1], $log);
+            $log[] = "Workspace created: {$name}";
+        }
+        $ids[$slug] = $id;
+        vendre_staging_member($id, $owner, 'owner');
+    }
+
+    // One test user per role. Sales is only in VENDRE Sales, to check workspace isolation.
+    $tests = ['admin' => ['vendre-sales', 'agency-sales'], 'manager' => ['vendre-sales', 'agency-sales'], 'sales' => ['vendre-sales'], 'view_only' => ['vendre-sales', 'agency-sales']];
+    foreach ($tests as $role => $in) {
+        $login = 'test_' . $role;
+        $user = get_user_by('login', $login);
+        if (!$user) {
+            $uid = wp_insert_user([
+                'user_login' => $login,
+                'user_email' => $login . '@example.com',
+                'user_pass' => wp_generate_password(32, true, true),
+                'display_name' => 'Test ' . $role,
+                'role' => 'vendre_' . $role,
+            ]);
+            if (is_wp_error($uid)) {
+                $log[] = "User {$login} failed: " . $uid->get_error_message();
+                continue;
+            }
+            $user = get_userdata($uid);
+            $log[] = "Test user created: {$login}";
+        }
+        vendre_staging_mirror($user->ID);
+        foreach ($in as $slug) {
+            vendre_staging_member($ids[$slug], $user->ID, $role);
+        }
+    }
+
+    $now = current_time('mysql');
+    foreach ($ids as $slug => $ws) {
+        if ((int) $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM `organizations` WHERE `workspace_id` = %s', $ws)) > 0) {
+            continue;
+        }
+        $tag = $slug === 'vendre-sales' ? 'VND' : 'AGY';
+        $stages = $wpdb->get_col($wpdb->prepare('SELECT `id` FROM `pipeline_stages` WHERE `workspace_id` = %s ORDER BY `sort_order`', $ws));
+        if ($stages === []) {
+            foreach ([['Lead In', 0, 0], ['Qualified', 0, 0], ['Proposal', 0, 0], ['Won', 1, 0], ['Lost', 0, 1]] as $i => [$name, $won, $lost]) {
+                $stages[] = vendre_staging_insert('pipeline_stages', ['workspace_id' => $ws, 'name' => $name, 'slug' => sanitize_title($name), 'sort_order' => $i + 1, 'is_default' => $i === 0 ? 1 : 0, 'is_closed_won' => $won, 'is_closed_lost' => $lost], $log);
+            }
+        }
+        $base = ['workspace_id' => $ws, 'created_by' => (string) $owner];
+        $org1 = vendre_staging_insert('organizations', $base + ['name' => "[TEST {$tag}] Red Sea Resort Group", 'industry' => 'Hospitality', 'country' => 'Egypt', 'city' => 'Hurghada', 'business_email' => "purchasing@test-{$tag}-redsea.example", 'lead_source' => 'Test data'], $log);
+        $org2 = vendre_staging_insert('organizations', $base + ['name' => "[TEST {$tag}] Delta Wholesale Foods", 'industry' => 'Wholesale', 'country' => 'Egypt', 'city' => 'Damietta', 'lead_source' => 'Test data'], $log);
+        $c1 = vendre_staging_insert('contacts', $base + ['organization_id' => $org1, 'first_name' => 'Test', 'last_name' => "Buyer {$tag}", 'job_title' => 'Purchasing Manager', 'email' => "buyer-{$tag}@test.example", 'owner_id' => (string) $owner], $log);
+        vendre_staging_insert('contacts', $base + ['organization_id' => $org2, 'first_name' => 'Test', 'last_name' => "Owner {$tag}", 'job_title' => 'Owner', 'email' => "owner-{$tag}@test.example", 'owner_id' => (string) $owner], $log);
+        $l1 = vendre_staging_insert('leads', $base + ['organization_id' => $org1, 'contact_id' => $c1, 'name' => "[TEST {$tag}] Red Sea Resort - linen supply", 'email' => "lead-{$tag}@test.example", 'lead_source' => 'Test data', 'qualification_status' => 'new', 'owner_id' => (string) $owner], $log);
+        // Same email as the lead above, so Duplicates has a candidate pair.
+        vendre_staging_insert('leads', $base + ['name' => "[TEST {$tag}] Red Sea Resort (duplicate)", 'email' => "lead-{$tag}@test.example", 'lead_source' => 'Test data', 'qualification_status' => 'new', 'owner_id' => (string) $owner], $log);
+        vendre_staging_insert('leads', $base + ['organization_id' => $org2, 'name' => "[TEST {$tag}] Delta Wholesale - dry goods", 'email' => "delta-{$tag}@test.example", 'lead_source' => 'Test data', 'qualification_status' => 'new', 'owner_id' => (string) $owner], $log);
+        $d1 = vendre_staging_insert('deals', $base + ['pipeline_stage_id' => $stages[0], 'organization_id' => $org1, 'contact_id' => $c1, 'lead_id' => $l1, 'name' => "[TEST {$tag}] Linen contract", 'value' => 12000, 'currency' => 'USD', 'probability' => 30, 'owner_id' => (string) $owner], $log);
+        vendre_staging_insert('deals', $base + ['pipeline_stage_id' => $stages[2] ?? $stages[0], 'organization_id' => $org2, 'name' => "[TEST {$tag}] Dry goods order", 'value' => 4500, 'currency' => 'USD', 'probability' => 60, 'owner_id' => (string) $owner], $log);
+        vendre_staging_insert('activities', $base + ['activity_type' => 'call', 'related_type' => 'deal', 'related_id' => $d1, 'date_time' => $now, 'outcome' => 'Interested', 'notes' => 'Test call', 'owner_id' => (string) $owner], $log);
+        vendre_staging_insert('activities', $base + ['activity_type' => 'email', 'related_type' => 'lead', 'related_id' => $l1, 'date_time' => $now, 'notes' => 'Test email', 'owner_id' => (string) $owner], $log);
+        vendre_staging_insert('tasks', $base + ['title' => "[TEST {$tag}] Send price list", 'related_type' => 'deal', 'related_id' => $d1, 'due_date' => gmdate('Y-m-d', time() + 3 * DAY_IN_SECONDS), 'priority' => 'high', 'status' => 'pending', 'owner_id' => (string) $owner], $log);
+        vendre_staging_insert('tasks', $base + ['title' => "[TEST {$tag}] Follow up lead", 'related_type' => 'lead', 'related_id' => $l1, 'due_date' => gmdate('Y-m-d', time() + 7 * DAY_IN_SECONDS), 'priority' => 'medium', 'status' => 'pending', 'owner_id' => (string) $owner], $log);
+        $log[] = "Test data added to {$slug}";
+    }
+    return $log;
+}
+
+function vendre_staging_page(): void
+{
+    if (!current_user_can('manage_options')) {
+        wp_die('Not allowed.');
+    }
+    global $wpdb;
+    $log = [];
+    if (isset($_POST['vs_action'])) {
+        check_admin_referer('vendre_staging');
+        $action = sanitize_key($_POST['vs_action']);
+        if ($action === 'seed') {
+            $log = vendre_staging_seed();
+        } elseif ($action === 'reset') {
+            $user = get_user_by('email', sanitize_email(wp_unslash($_POST['email'] ?? '')));
+            $key = $user ? get_password_reset_key($user) : null;
+            if ($user && !is_wp_error($key)) {
+                $log[] = 'Password-setup link: ' . network_site_url('wp-login.php?action=rp&key=' . $key . '&login=' . rawurlencode($user->user_login), 'login');
+            } else {
+                $log[] = 'No user with that email.';
+            }
+        } elseif ($action === 'switch') {
+            $target = get_userdata((int) ($_POST['user_id'] ?? 0));
+            if ($target && strpos($target->user_login, 'test_') === 0) {
+                $owner = get_current_user_id();
+                setcookie('vendre_staging_back', $owner . '|' . wp_hash('vendre_back|' . $owner), 0, COOKIEPATH, COOKIE_DOMAIN, true, true);
+                wp_clear_auth_cookie();
+                wp_set_current_user($target->ID);
+                wp_set_auth_cookie($target->ID);
+                wp_safe_redirect(admin_url('admin.php?page=vendre-crm'));
+                exit;
+            }
+        }
+    }
+    echo '<div class="wrap"><h1>VENDRE Staging (development only)</h1>';
+    foreach ($log as $line) {
+        echo '<p class="vs-log"><code>' . esc_html($line) . '</code></p>';
+    }
+    echo '<h2>Database</h2><table class="widefat" style="max-width:520px"><tbody>';
+    foreach (['vendre_migrations', 'workspaces', 'users', 'workspace_members', 'organizations', 'contacts', 'pipeline_stages', 'leads', 'deals', 'activities', 'tasks', 'duplicate_matches', 'audit_logs'] as $table) {
+        $count = $wpdb->get_var("SELECT COUNT(*) FROM `{$table}`");
+        echo '<tr><td>' . esc_html($table) . '</td><td class="vs-count">' . esc_html($count === null ? 'missing' : (string) $count) . '</td></tr>';
+    }
+    echo '</tbody></table>';
+    $versions = $wpdb->get_col('SELECT `version` FROM `vendre_migrations` ORDER BY `version`');
+    echo '<p id="vs-migrations">Migrations applied: ' . esc_html(implode(', ', (array) $versions)) . '</p>';
+    echo '<p>DB server: ' . esc_html((string) $wpdb->db_server_info()) . '</p>';
+    $nonce = wp_nonce_field('vendre_staging', '_wpnonce', true, false);
+    echo '<form method="post">' . $nonce . '<input type="hidden" name="vs_action" value="seed"><button class="button button-primary" id="vs-seed">Seed workspaces, test users and test data</button></form>';
+    echo '<form method="post" style="margin-top:12px">' . $nonce . '<input type="hidden" name="vs_action" value="reset"><input type="email" name="email" placeholder="owner email"> <button class="button" id="vs-reset">Make password-setup link</button></form>';
+    echo '<h2>Log in as a test user</h2>';
+    foreach (get_users(['search' => 'test_*', 'search_columns' => ['user_login']]) as $user) {
+        echo '<form method="post" style="display:inline-block;margin:4px">' . $nonce . '<input type="hidden" name="vs_action" value="switch"><input type="hidden" name="user_id" value="' . (int) $user->ID . '"><button class="button vs-switch">' . esc_html($user->user_login) . '</button></form>';
+    }
+    echo '</div>';
+}
