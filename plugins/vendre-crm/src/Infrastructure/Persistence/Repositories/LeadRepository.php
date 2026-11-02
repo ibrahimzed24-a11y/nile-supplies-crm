@@ -7,6 +7,7 @@ namespace Vendre\Crm\Infrastructure\Persistence\Repositories;
 use Vendre\Crm\Domain\Entities\Lead;
 use Vendre\Crm\Domain\RepositoryInterfaces\LeadRepositoryInterface;
 use Vendre\Crm\Infrastructure\Persistence\Database;
+use Vendre\Crm\Infrastructure\Persistence\InvalidRelationshipException;
 
 class LeadRepository extends BaseRepository implements LeadRepositoryInterface
 {
@@ -22,6 +23,32 @@ class LeadRepository extends BaseRepository implements LeadRepositoryInterface
     ];
     /** @var array<string, string> */
     protected array $workspaceReferences = ['organization_id' => 'organizations', 'contact_id' => 'contacts', 'converted_deal_id' => 'deals'];
+
+    /**
+     * Linked records must be in the lead's workspace (parent check). When both an
+     * organization and a contact are set, the contact must belong to that
+     * organization; a contact with no organization may go with any organization
+     * of the same workspace.
+     *
+     * @param array<string, mixed> $values
+     */
+    protected function assertReferencesInWorkspace(array $values, string $workspaceId): void
+    {
+        parent::assertReferencesInWorkspace($values, $workspaceId);
+        $orgId = (string) ($values['organization_id'] ?? '');
+        $contactId = (string) ($values['contact_id'] ?? '');
+        if ($orgId === '' || $contactId === '') {
+            return;
+        }
+        $row = $this->db->queryFirst(
+            'SELECT `organization_id` FROM `contacts` WHERE `id` = ? AND `workspace_id` = ? LIMIT 1',
+            [$contactId, $workspaceId]
+        );
+        $contactOrg = (string) ($row['organization_id'] ?? '');
+        if ($contactOrg !== '' && $contactOrg !== $orgId) {
+            throw new InvalidRelationshipException('The contact does not belong to the selected organization.');
+        }
+    }
 
     protected function buildEntity(array $row): object
     {
