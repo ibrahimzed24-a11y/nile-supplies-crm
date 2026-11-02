@@ -161,3 +161,18 @@ CI (vendre-crm plugin checks):
 
 ## Not yet done (next batches)
 Screens for Search, CSV import and Reports, each built on AdminGuard in the same pattern. The Tasks screen is in progress with another agent and was not touched in Batch 5e. Recommended next: Search (read-only, workspace-scoped, no writes).
+
+
+## Batch 5f - Search
+
+- New CrmSearchService (src/Application/Services) and read-only SearchPage (src/Presentation/Admin, slug vendre-crm-search, action vendre_search). Legacy GlobalSearchService/SearchController left untouched and unused.
+- Entities: contacts, leads, organizations, deals, activities, tasks, notes.
+- Workspace comes only from trusted server context. All queries are prepared and workspace-scoped; related-label lookups are workspace-scoped too.
+- The view action is enforced in the service. Non-members and inactive workspaces are refused, and foreign records never appear in results, counts or snippets.
+- Input: trimmed, 2-100 characters, at most 5 words, LIKE wildcards escaped (ESCAPE '!'), utf8mb4/Arabic supported.
+- Pagination: 5 per entity in overview; single-type default 10, max 50, page max 200. One count and one row query per entity (no N+1).
+- Admin screen: GET form, action-specific nonce, escaped output, translation helpers, responsive grid, no mutation controls.
+- Tests: CrmSearchServiceTest, SearchAdminPageTest (SQLite) and a Batch 5f block (about 16 checks) in tests/ci/wp-mysql-smoke.php.
+- CI: run #26 (41506707137) failed on a test user id clash with seeded user-admin; fixed. Run #27 (41506983776, SHA 3a6dbbf) passed: lint OK, PHPUnit OK (319 tests, 1058 assertions), MySQL step succeeded (per-check log lines not read).
+- Risks: screen wiring not run in real WordPress; LIKE '%term%' is unindexed; legacy search scaffold still present.
+- Remaining: CSV Import, Reports (Tasks owned by another agent).
