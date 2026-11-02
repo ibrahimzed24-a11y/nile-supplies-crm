@@ -47,7 +47,7 @@
 - Relationships: `LeadRepository` refuses a lead whose contact belongs to a different organization than the lead (`InvalidRelationshipException`); a contact with no organization may go with any organization of the workspace. Foreign organization/contact ids were already refused by `BaseRepository` (`CrossWorkspaceAccessException`).
 - `LeadsPage` checks the same before saving and shows the fixed notice `invalid_relation`.
 - Tests: `tests/Integration/LeadsSecurityTest.php` (16 tests: owner/author from input ignored on create and update, foreign organization and contact at the service layer, mismatched organization and contact on create and update, matching or unassigned contact accepted, foreign lead read/update/delete through the service, posted owner_id/created_by/workspace_id ignored, invalid_relation and invalid_org through the screen, array values dropped, non-member workspace denied) and a MySQL smoke section (mismatched and cross-workspace contact refused, nothing written, matching lead saved).
-- Known, not changed here: `LeadService::convertToDeal` still accepts `owner_id` in its deal data; that belongs to the Deals work.
+- `LeadService::convertToDeal` used to accept `owner_id` in its deal data; fixed in batch 5b.
 
 ## Batch 4: Deals
 - `src/Presentation/Admin/DealsPage.php`: list, create, delete on AdminGuard, same pattern as Leads.
@@ -55,7 +55,7 @@
   - Value is a non-negative number with up to 2 decimals, currency is 3 letters, probability 0-100, expected close date a real YYYY-MM-DD date.
   - When the workspace has no pipeline stages, the create form is not shown.
 - `vendre-crm.php`: "Deals" submenu (cap `vendre_read`) and the `admin_post_vendre_deal` handler, same checks as Leads.
-- Tests: `tests/Integration/DealsAdminPageTest.php` (13 tests).
+- Tests: `tests/Integration/DealsAdminPageTest.php` (14 tests).
 
 ## Batch 5: Pipeline (kanban)
 - `src/Presentation/Admin/PipelinePage.php`: one column per stage of the session workspace, sorted by `sort_order`, up to 50 deals per stage.
@@ -69,6 +69,26 @@
   - Moving: a move within the workspace works, a foreign stage is refused, a foreign deal is not_found, view_only cannot move, a forged or seed nonce is denied.
   - Seeding: seeding happens once and only in the session workspace, a manager cannot seed, and the seed button shows to admins only.
   - Unknown operations are denied.
+
+## Batch 5b: Lead-to-Deal ownership
+- Only caller of `LeadService::convertToDeal`: `LeadController::convert` (`POST /leads/{id}/convert`), which passes the whole request and the session user. No WordPress screen converts yet.
+- Before: deal `owner_id` = posted `owner_id` ?? lead owner; `created_by` = passed `$userId` (could be null); no membership check; empty stage allowed; the lead was marked converted before the deal was saved.
+- After (service and repositories, not only a form handler):
+  - The actor must be an active member of the workspace (`LeadRepository::isActiveMember`), else `CrossWorkspaceAccessException` and nothing is written.
+  - `created_by`/`updated_by` = actor; `owner_id`, `created_by`, `updated_by`, `workspace_id` in the input are ignored.
+  - Owner rule: the deal keeps the lead's owner while that owner is an active member, else the actor. Conversion never assigns anyone else; reassignment stays a future, separate, permission-checked action.
+  - Stage required. `DealRepository` refuses a deal without a stage or whose contact belongs to another organization (`InvalidRelationshipException`); foreign ids were already refused by `BaseRepository`.
+  - The deal is saved first, so a refused conversion leaves the lead unchanged.
+- Tests: `tests/Integration/LeadConversionSecurityTest.php` (13 tests).
+
+### Legacy leads whose contact and organization do not match
+- Checked: test fixtures (`schema.sqlite.sql`, `IntegrationTestCase`) seed only workspaces, users and memberships; migrations seed no leads; no other non-production data is in the repository. No production data was read or changed.
+- Such leads now fail to save or convert (`invalid_relation`) instead of producing an inconsistent deal.
+- Remediation, later, only with approval, on a backup and first on staging:
+  1. Read-only report: `SELECT l.id, l.workspace_id, l.organization_id, c.organization_id AS contact_org FROM leads l JOIN contacts c ON c.id = l.contact_id AND c.workspace_id = l.workspace_id WHERE l.organization_id IS NOT NULL AND c.organization_id IS NOT NULL AND c.organization_id <> l.organization_id`; same for deals, plus links into another workspace.
+  2. A workspace owner decides per row: clear the contact, or move the lead to the contact's organization. No automatic guess.
+  3. Apply through the service layer (repository checks and audit log), one workspace at a time, never as a bulk UPDATE migration.
+  4. Re-run the report; expect zero rows.
 
 ## Not yet done (next batches)
 Screens for Activities, Tasks, Research, Duplicates, Search, CSV import and Reports, each built on AdminGuard in the same pattern.
