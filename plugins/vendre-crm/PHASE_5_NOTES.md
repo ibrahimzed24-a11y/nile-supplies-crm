@@ -42,6 +42,13 @@
 - `vendre-crm.php`: "Leads" submenu (cap `vendre_read`) and the `admin_post_vendre_lead` handler, same checks as Contacts.
 - Tests: `tests/Integration/LeadsAdminPageTest.php` (17 tests).
 
+## Batch 3b: Leads security gate
+- Owner: `LeadService::createLead` makes the authenticated user (`$userId`) the owner and author; `owner_id`, `created_by` and `updated_by` in the input are ignored. `updateLead` keeps the existing owner and author. Reassigning a lead is not possible through input; a future reassignment must be its own server-side action with a permission check.
+- Relationships: `LeadRepository` refuses a lead whose contact belongs to a different organization than the lead (`InvalidRelationshipException`); a contact with no organization may go with any organization of the workspace. Foreign organization/contact ids were already refused by `BaseRepository` (`CrossWorkspaceAccessException`).
+- `LeadsPage` checks the same before saving and shows the fixed notice `invalid_relation`.
+- Tests: `tests/Integration/LeadsSecurityTest.php` (16 tests: owner/author from input ignored on create and update, foreign organization and contact at the service layer, mismatched organization and contact on create and update, matching or unassigned contact accepted, foreign lead read/update/delete through the service, posted owner_id/created_by/workspace_id ignored, invalid_relation and invalid_org through the screen, array values dropped, non-member workspace denied) and a MySQL smoke section (mismatched and cross-workspace contact refused, nothing written, matching lead saved).
+- Known, not changed here: `LeadService::convertToDeal` still accepts `owner_id` in its deal data; that belongs to the Deals work.
+
 ## Batch 4: Deals
 - `src/Presentation/Admin/DealsPage.php`: list, create, delete on AdminGuard, same pattern as Leads.
   - Pipeline stage (required), organization, contact and lead must all be in the session workspace; foreign ids are refused (`invalid_stage`, `invalid_org`, `invalid_contact`, `invalid_lead`).
