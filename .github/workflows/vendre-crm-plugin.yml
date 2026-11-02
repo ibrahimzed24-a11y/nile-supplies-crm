@@ -1,0 +1,65 @@
+name: vendre-crm plugin checks
+
+on:
+  push:
+    branches: [vendre-wp-plugin]
+    paths:
+      - 'plugins/vendre-crm/**'
+      - '.github/workflows/vendre-crm-plugin.yml'
+  pull_request:
+    paths:
+      - 'plugins/vendre-crm/**'
+      - '.github/workflows/vendre-crm-plugin.yml'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: plugins/vendre-crm
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+      - name: PHP lint
+        run: find . -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -n1 php -l
+
+  phpunit:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only
+          MYSQL_DATABASE: vendre_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pci-only"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql, pdo_sqlite
+          tools: composer
+          coverage: none
+      - name: Composer install
+        run: composer install --no-interaction --no-progress --prefer-dist
+      - name: PHPUnit (unit + SQLite integration)
+        run: vendor/bin/phpunit
+      - name: WordPress adapter on temporary MySQL (migrations + workspace isolation)
+        env:
+          VENDRE_CI_DB_DSN: mysql:host=127.0.0.1;port=3306;dbname=vendre_ci;charset=utf8mb4
+          VENDRE_CI_DB_USER: root
+          VENDRE_CI_DB_PASS: ci-only
+        run: php tests/ci/wp-mysql-smoke.php
