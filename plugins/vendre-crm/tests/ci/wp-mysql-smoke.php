@@ -5,12 +5,16 @@ declare(strict_types=1);
 // CI only: runs the WordPress migrations and the workspace isolation checks on the
 // temporary MySQL service of GitHub Actions. Never point this at a real database.
 
+use Vendre\Crm\Domain\Entities\Lead;
 use Vendre\Crm\Domain\Entities\Organization;
 use Vendre\Crm\Domain\Entities\User;
 use Vendre\Crm\Domain\Entities\Workspace;
 use Vendre\Crm\Infrastructure\Persistence\Database;
+use Vendre\Crm\Infrastructure\Persistence\CrossWorkspaceAccessException;
 use Vendre\Crm\Infrastructure\Persistence\DeletionBlockedException;
+use Vendre\Crm\Infrastructure\Persistence\InvalidRelationshipException;
 use Vendre\Crm\Infrastructure\Persistence\Migrations\MigrationRunner;
+use Vendre\Crm\Infrastructure\Persistence\Repositories\LeadRepository;
 use Vendre\Crm\Infrastructure\Persistence\Repositories\OrganizationRepository;
 use Vendre\Crm\Infrastructure\WordPress\WpDatabase;
 use Vendre\Crm\Infrastructure\WordPress\WpMigrationRunner;
@@ -180,6 +184,48 @@ try {
 } catch (Throwable $e) {
     echo 'organization dependents error: ' . $e->getMessage() . PHP_EOL;
     $check('organization dependents smoke', false);
+}
+
+// Leads: linked organization and contact must be in the workspace and fit together.
+try {
+    $orgs->save(new Organization(null, 'ws-a', 'Lead Org X', null, null, null, null, null, null, null, null, null, null, [], '7', null, $now));
+    $orgs->save(new Organization(null, 'ws-a', 'Lead Org Y', null, null, null, null, null, null, null, null, null, null, [], '7', null, $now));
+    $leadOrgX = '';
+    $leadOrgY = '';
+    foreach ($orgs->findByWorkspace('ws-a') as $o) {
+        if ($o->name === 'Lead Org X') {
+            $leadOrgX = (string) $o->id;
+        } elseif ($o->name === 'Lead Org Y') {
+            $leadOrgY = (string) $o->id;
+        }
+    }
+    $db->execute("INSERT INTO contacts (id, workspace_id, organization_id, first_name, last_name, created_by) VALUES ('ct-lead-x', 'ws-a', " . $pdo->quote($leadOrgX) . ", 'Lead', 'Contact', '7')");
+    $leads = new LeadRepository($db);
+    $newLead = static fn (?string $org, ?string $contact, string $name): Lead => new Lead(
+        null, 'ws-a', $org, $contact, $name, null, null, null, null, null, null, 'new', null, null, null,
+        'unverified', [], null, '7', null, '7', '7', $now
+    );
+    try {
+        $leads->save($newLead($leadOrgY, 'ct-lead-x', 'Mismatched Lead'));
+        $check('lead with a contact of another organization: refused', false);
+    } catch (InvalidRelationshipException $e) {
+        $check('lead with a contact of another organization: refused', true);
+    }
+    try {
+        $leads->save(new Lead(null, 'ws-b', null, 'ct-lead-x', 'Foreign Contact Lead', null, null, null, null, null, null, 'new', null, null, null, 'unverified', [], null, '7', null, '7', '7', $now));
+        $check('lead in ws-b with a ws-a contact: refused', false);
+    } catch (CrossWorkspaceAccessException $e) {
+        $check('lead in ws-b with a ws-a contact: refused', true);
+    }
+    $check('refused leads were not written', (int) $pdo->query("SELECT COUNT(*) FROM wp_vendre_leads WHERE name IN ('Mismatched Lead', 'Foreign Contact Lead')")->fetchColumn() === 0);
+    $leads->save($newLead($leadOrgX, 'ct-lead-x', 'Matching Lead'));
+    $check('lead with its organization\'s contact: saved', (int) $pdo->query("SELECT COUNT(*) FROM wp_vendre_leads WHERE name = 'Matching Lead' AND workspace_id = 'ws-a'")->fetchColumn() === 1);
+    $pdo->exec("DELETE FROM wp_vendre_leads WHERE name = 'Matching Lead'");
+    $pdo->exec("DELETE FROM wp_vendre_contacts WHERE id = 'ct-lead-x'");
+    $pdo->exec('DELETE FROM wp_vendre_organizations WHERE id IN (' . $pdo->quote($leadOrgX) . ', ' . $pdo->quote($leadOrgY) . ')');
+} catch (Throwable $e) {
+    echo 'lead relationship error: ' . $e->getMessage() . PHP_EOL;
+    $check('lead relationship smoke', false);
 }
 
 // Permission changes take effect on the next check.
