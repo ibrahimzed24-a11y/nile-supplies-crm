@@ -63,6 +63,13 @@ class LeadService
         return $lead;
     }
 
+    /**
+     * Owner and author come from the server: the lead is owned and created by
+     * $userId (the authenticated user). owner_id, created_by and updated_by in
+     * $raw are ignored, so a request cannot assign a lead to someone else.
+     * Linked organization and contact are checked by the repository: they must
+     * be in $workspaceId and fit together.
+     */
     public function createLead(string $workspaceId, array $raw, ?string $userId = null, ?string $ip = null): Lead
     {
         $data = LeadData::fromArray($raw);
@@ -87,10 +94,10 @@ class LeadService
             $data->verificationStatus,
             $data->evidenceReferences,
             $data->nextAction,
-            $data->ownerId,
+            $userId, // owner: the acting user; owner_id in the input is ignored
             null, // converted_deal_id
-            $data->createdBy ?? $userId,
-            $data->updatedBy ?? $userId,
+            $userId,
+            $userId,
             new \DateTimeImmutable(),
         );
 
@@ -104,6 +111,7 @@ class LeadService
         return $entity;
     }
 
+    /** Keeps the existing owner and author; owner_id, created_by and updated_by in $raw are ignored. */
     public function updateLead(string $workspaceId, string $id, array $raw, ?string $userId = null, ?string $ip = null): Lead
     {
         $existing = $this->getLead($workspaceId, $id);
@@ -134,10 +142,10 @@ class LeadService
             $data->verificationStatus,
             $data->evidenceReferences,
             $data->nextAction,
-            $data->ownerId,
+            $existing->ownerId, // owner is not changed through the input
             $existing->convertedDealId,
             $existing->createdBy,
-            $data->updatedBy ?? $userId,
+            $userId,
             $existing->createdAt,
             new \DateTimeImmutable(),
         );
