@@ -17,7 +17,7 @@ class OrganizationRepositoryTest extends IntegrationTestCase
             ['tag1'], $this->userId, $this->userId, new \DateTimeImmutable()
         ));
 
-        $found = $repo->findById($id);
+        $found = $repo->findInWorkspace($this->workspaceId, $id);
         $this->assertNotNull($found);
         $this->assertSame('Acme Corp', $found->name);
         $this->assertSame($this->workspaceId, $found->workspaceId);
@@ -77,10 +77,10 @@ class OrganizationRepositoryTest extends IntegrationTestCase
             [], $this->userId, null, new \DateTimeImmutable()
         );
         $repo->save($updated);
-        $this->assertSame('New Name', $repo->findById($id)->name);
+        $this->assertSame('New Name', $repo->findInWorkspace($this->workspaceId, $id)->name);
 
-        $this->assertTrue($repo->delete($id));
-        $this->assertNull($repo->findById($id));
+        $this->assertTrue($repo->deleteInWorkspace($this->workspaceId, $id));
+        $this->assertNull($repo->findInWorkspace($this->workspaceId, $id));
     }
 
     public function testMissingWorkspaceContextIsolated(): void
