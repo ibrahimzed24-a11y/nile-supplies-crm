@@ -90,5 +90,16 @@
   3. Apply through the service layer (repository checks and audit log), one workspace at a time, never as a bulk UPDATE migration.
   4. Re-run the report; expect zero rows.
 
+## Batch 6: Activities
+- Security fix in the service and repository, not only the screen (the old `ActivityController::store` passes the whole request to `ActivityService::createActivity`):
+  - Before: `related_id` was never checked, so an activity could point at an organization, contact, lead or deal of another workspace (or at nothing), and a posted `owner_id`/`created_by` was stored as given.
+  - After: `ActivityRepository` refuses on save, for any caller, an unknown `related_type` (`InvalidRelationshipException`) and a `related_id` that is not a record of that type in the same workspace (`CrossWorkspaceAccessException`). `ActivityService` drops posted `owner_id`, `created_by` and `workspace_id`; owner and author are the acting user. Non-string input and an unreadable date give `InvalidArgumentException`.
+- `src/Presentation/Admin/ActivitiesPage.php`: list (25 per page), log and delete on AdminGuard, same pattern as Deals.
+  - Create needs `create` (nonce `vendre_activity_create`), delete needs `delete` (nonce `vendre_activity_delete`); sales can log but not delete, view_only only reads.
+  - The linked-record select lists only the session workspace's organizations, contacts, leads and deals; a foreign or unknown record gives `invalid_related` and nothing is written.
+  - Type is one of call, meeting, followup, email, note, other; the date is a real `YYYY-MM-DDTHH:MM` (empty means now); outcome up to 255, notes up to 2000 characters.
+- `vendre-crm.php`: "Activities" submenu (cap `vendre_read`) and the `admin_post_vendre_activity` handler, same checks as the other screens.
+- Tests: `tests/Integration/ActivitiesAdminPageTest.php` (15 tests: escaping and workspace-only list, view_only, non-member, own contact and deal accepted with acting user as owner/author, foreign related record refused at the screen and at the service, missing record refused, posted owner/author ignored, unknown related type, invalid type/date/length, forged nonce, delete nonce used for create, sales cannot delete, foreign activity not deletable, admin delete, unknown operation).
+
 ## Not yet done (next batches)
-Screens for Activities, Tasks, Research, Duplicates, Search, CSV import and Reports, each built on AdminGuard in the same pattern.
+Screens for Tasks, Research, Duplicates, Search, CSV import and Reports, each built on AdminGuard in the same pattern.
