@@ -437,6 +437,110 @@ try {
     $check('batch 5e MySQL smoke', false);
 }
 
+// Batch 5f: global search on $wpdb (workspace from the caller, role checked in the service, read only).
+try {
+    $db->execute("INSERT INTO workspaces (id, name, slug, code, is_active) VALUES ('ws-5f1', 'Batch 5f One', 'batch-5f-one', 'G1', 1), ('ws-5f2', 'Batch 5f Two', 'batch-5f-two', 'G2', 1)");
+    $db->execute("INSERT INTO workspace_members (id, workspace_id, user_id, role) VALUES ('m-5f1', 'ws-5f1', '7', 'owner'), ('m-5f2', 'ws-5f2', '7', 'owner')");
+    $db->execute("INSERT INTO pipeline_stages (id, workspace_id, name, slug, sort_order) VALUES ('st-5f1', 'ws-5f1', 'Stage', 'stage-5f1', 1), ('st-5f2', 'ws-5f2', 'Stage', 'stage-5f2', 1)");
+    foreach (['1', '2'] as $k) {
+        $w = 'ws-5f' . $k;
+        $db->execute("INSERT INTO organizations (id, workspace_id, name) VALUES ('org-5f" . $k . "', '" . $w . "', 'Quokka5f Foods')");
+        $db->execute("INSERT INTO contacts (id, workspace_id, first_name, last_name, notes) VALUES ('ct-5f" . $k . "', '" . $w . "', 'Zed', 'Quokka5f', 'Gave 100% sure')");
+        $db->execute("INSERT INTO leads (id, workspace_id, name) VALUES ('ld-5f" . $k . "', '" . $w . "', 'Quokka5f lead')");
+        $db->execute("INSERT INTO deals (id, workspace_id, pipeline_stage_id, name) VALUES ('dl-5f" . $k . "', '" . $w . "', 'st-5f" . $k . "', 'Quokka5f deal')");
+        $db->execute("INSERT INTO activities (id, workspace_id, activity_type, related_type, related_id, date_time, notes) VALUES ('ac-5f" . $k . "', '" . $w . "', 'call', 'contact', 'ct-5f" . $k . "', '2026-11-02 10:00:00', 'Quokka5f call')");
+        $db->execute("INSERT INTO tasks (id, workspace_id, title, related_type, related_id) VALUES ('tk-5f" . $k . "', '" . $w . "', 'Call Quokka5f', 'contact', 'ct-5f" . $k . "')");
+        $db->execute("INSERT INTO notes (id, workspace_id, related_type, related_id, content) VALUES ('nt-5f" . $k . "', '" . $w . "', 'contact', 'ct-5f" . $k . "', 'Quokka5f note')");
+    }
+    $db->execute("INSERT INTO notes (id, workspace_id, related_type, related_id, content) VALUES ('nt-5f2-secret', 'ws-5f2', 'contact', 'ct-5f2', 'Foreign5fSecret plan'), ('nt-5f1-cross', 'ws-5f1', 'contact', 'ct-5f2', 'Crossref5f note')");
+    $db->execute("INSERT INTO contacts (id, workspace_id, first_name, last_name) VALUES ('ct-5f-ar', 'ws-5f1', 'أحمد', 'حسن')");
+    for ($i = 1; $i <= 12; $i++) {
+        $db->execute("INSERT INTO contacts (id, workspace_id, first_name, last_name) VALUES ('ct-5f-pg" . sprintf('%02d', $i) . "', 'ws-5f1', 'Pager5f', 'N" . $i . "')");
+    }
+
+    $f5 = new \Vendre\Crm\Application\Services\CrmSearchService($db);
+    $c5 = static fn (string $sql): string => (string) $pdo->query($sql)->fetchColumn();
+    $f5Ids = static function (array $r): array {
+        $ids = [];
+        foreach ($r['groups'] as $g) {
+            foreach ($g['items'] as $item) {
+                $ids[] = $item['id'];
+            }
+        }
+        sort($ids);
+        return $ids;
+    };
+    $f5Total = static function (array $r): int {
+        $n = 0;
+        foreach ($r['groups'] as $g) {
+            $n += $g['total'];
+        }
+        return $n;
+    };
+    $f5Rows = static fn (): string => $c5("SELECT (SELECT COUNT(*) FROM wp_vendre_contacts) + (SELECT COUNT(*) FROM wp_vendre_leads) + (SELECT COUNT(*) FROM wp_vendre_organizations) + (SELECT COUNT(*) FROM wp_vendre_deals) + (SELECT COUNT(*) FROM wp_vendre_activities) + (SELECT COUNT(*) FROM wp_vendre_tasks) + (SELECT COUNT(*) FROM wp_vendre_notes) + (SELECT COUNT(*) FROM wp_vendre_audit_logs)");
+    $rowsBefore = $f5Rows();
+
+    $all = $f5->search('ws-5f1', '7', 'Quokka5f');
+    $every = $all['status'] === 'ok' && array_keys($all['groups']) === \Vendre\Crm\Application\Services\CrmSearchService::TYPES;
+    foreach ($all['groups'] as $g) {
+        $every = $every && $g['total'] === 1;
+    }
+    $check('MySQL search: one hit in each of the seven entities', $every && $f5Ids($all) === ['ac-5f1', 'ct-5f1', 'dl-5f1', 'ld-5f1', 'nt-5f1', 'org-5f1', 'tk-5f1']);
+
+    $foreign = $f5->search('ws-5f1', '7', 'Foreign5fSecret');
+    $check('MySQL search: foreign workspace record is not found, count is 0', $f5Total($foreign) === 0 && $f5Ids($foreign) === []);
+    $check('MySQL search: the owning workspace finds it', $f5Ids($f5->search('ws-5f2', '7', 'Foreign5fSecret')) === ['nt-5f2-secret']);
+    $notes = $f5->search('ws-5f1', '7', 'Quokka5f', 'note');
+    $cross = $f5->search('ws-5f1', '7', 'Crossref5f', 'note');
+    $check('MySQL search: related label from the same workspace, none for a foreign record', $notes['groups']['note']['items'][0]['related_label'] === 'Zed Quokka5f' && $cross['groups']['note']['items'][0]['related_label'] === '');
+    $check('MySQL search: multi-word term needs every word', $f5Total($f5->search('ws-5f1', '7', 'Zed Quokka5f', 'contact')) === 1 && $f5Total($f5->search('ws-5f1', '7', 'Zed Nothing5f', 'contact')) === 0);
+
+    try {
+        $f5->search('ws-5f1', '999999', 'Quokka5f');
+        $check('MySQL search: non-member refused', false);
+    } catch (CrossWorkspaceAccessException $e) {
+        $check('MySQL search: non-member refused', true);
+    }
+    $db->execute("UPDATE workspace_members SET role = 'view_only' WHERE id = 'm-5f1'");
+    $check('MySQL search: view_only may search', $f5Total($f5->search('ws-5f1', '7', 'Quokka5f')) === 7);
+    $db->execute("UPDATE workspace_members SET role = 'owner' WHERE id = 'm-5f1'");
+    $db->execute("UPDATE workspaces SET is_active = 0 WHERE id = 'ws-5f2'");
+    try {
+        $f5->search('ws-5f2', '7', 'Quokka5f');
+        $check('MySQL search: inactive workspace refused', false);
+    } catch (CrossWorkspaceAccessException $e) {
+        $check('MySQL search: inactive workspace refused', true);
+    }
+    $db->execute("UPDATE workspaces SET is_active = 1 WHERE id = 'ws-5f2'");
+
+    $wild = true;
+    foreach (['%%', '__', '!!', 'z_d'] as $term) {
+        $wild = $wild && $f5Total($f5->search('ws-5f1', '7', $term)) === 0;
+    }
+    $check('MySQL search: LIKE wildcards are literal text', $wild && $f5Total($f5->search('ws-5f1', '7', '0% sure', 'contact')) === 1);
+    $inj = $f5->search('ws-5f1', '7', "x'; DROP TABLE wp_vendre_contacts; --");
+    $check('MySQL search: quote and SQL text is inert', $inj['status'] === 'ok' && $f5Total($inj) === 0 && $c5("SELECT COUNT(*) FROM wp_vendre_contacts WHERE workspace_id = 'ws-5f1'") !== '0');
+    $check('MySQL search: Arabic text (utf8mb4) is found', $f5Ids($f5->search('ws-5f1', '7', 'أحمد', 'contact')) === ['ct-5f-ar']);
+
+    $sizes = [];
+    $seen = [];
+    $totalOk = true;
+    foreach ([1, 2, 3, 4] as $p) {
+        $r = $f5->search('ws-5f1', '7', 'Pager5f', 'contact', $p, 5);
+        $sizes[] = count($r['groups']['contact']['items']);
+        $totalOk = $totalOk && $r['groups']['contact']['total'] === 12;
+        $seen = array_merge($seen, $f5Ids($r));
+    }
+    $check('MySQL search: pagination pages of 5, 5, 2, 0 with total 12', $sizes === [5, 5, 2, 0] && $totalOk && count(array_unique($seen)) === 12);
+    $check('MySQL search: limits are clamped', $f5->search('ws-5f1', '7', 'Pager5f', 'contact', 0, 100000)['per_page'] === 50 && $f5->search('ws-5f1', '7', 'Quokka5f')['groups']['contact']['total'] === 1);
+
+    $check('MySQL search: invalid input rejected without a query', $f5->search('ws-5f1', '7', '')['status'] === 'empty' && $f5->search('ws-5f1', '7', 'x')['status'] === 'too_short' && $f5->search('ws-5f1', '7', str_repeat('x', 101))['status'] === 'too_long' && $f5->search('ws-5f1', '7', "\xC3\x28 bad")['status'] === 'invalid' && $f5->search('ws-5f1', '7', 'Quokka5f', 'users')['status'] === 'invalid_type');
+    $check('MySQL search: read only (no row added, changed or audited)', $f5Rows() === $rowsBefore);
+} catch (Throwable $e) {
+    echo 'batch 5f smoke error: ' . $e->getMessage() . PHP_EOL;
+    $check('batch 5f MySQL smoke', false);
+}
+
 // Engine MigrationRunner (standalone PDO, unprefixed tables) in its own CI database.
 try {
     $pdo->exec('CREATE DATABASE IF NOT EXISTS vendre_engine_ci');
