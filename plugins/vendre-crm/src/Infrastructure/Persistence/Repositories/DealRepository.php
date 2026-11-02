@@ -38,6 +38,25 @@ class DealRepository extends BaseRepository implements DealRepositoryInterface
         parent::assertReferencesInWorkspace($values, $workspaceId);
         $orgId = (string) ($values['organization_id'] ?? '');
         $contactId = (string) ($values['contact_id'] ?? '');
+        // The deal and the lead it comes from must agree on organization and contact when both are set.
+        $leadId = (string) ($values['lead_id'] ?? '');
+        if ($leadId !== '') {
+            $lead = $this->db->queryFirst(
+                'SELECT organization_id, contact_id FROM leads WHERE id = ? AND workspace_id = ? LIMIT 1',
+                [$leadId, $workspaceId]
+            );
+            if ($lead === null) {
+                throw new \Vendre\Crm\Infrastructure\Persistence\CrossWorkspaceAccessException('The lead does not belong to this workspace.');
+            }
+            $leadOrg = (string) ($lead['organization_id'] ?? '');
+            if ($leadOrg !== '' && $orgId !== '' && $leadOrg !== $orgId) {
+                throw new InvalidRelationshipException('The deal organization does not match the lead organization.');
+            }
+            $leadContact = (string) ($lead['contact_id'] ?? '');
+            if ($leadContact !== '' && $contactId !== '' && $leadContact !== $contactId) {
+                throw new InvalidRelationshipException('The deal contact does not match the lead contact.');
+            }
+        }
         if ($orgId === '' || $contactId === '') {
             return;
         }
@@ -173,5 +192,27 @@ class DealRepository extends BaseRepository implements DealRepositoryInterface
         $sql .= ' WHERE d.`workspace_id` = :workspace_id AND s.`workspace_id` = :workspace_id AND s.`' . $flag . '` = 1';
         $row = $this->db->queryFirst($sql, $params);
         return (int) ($row['cnt'] ?? 0);
+    }
+
+    public function memberRole(string $workspaceId, string $userId): ?string
+    {
+        if ($workspaceId === '' || $userId === '') {
+            return null;
+        }
+        $row = $this->db->queryFirst(
+            'SELECT wm.role AS role FROM workspace_members wm JOIN workspaces w ON w.id = wm.workspace_id WHERE wm.workspace_id = ? AND wm.user_id = ? AND w.is_active = 1 LIMIT 1',
+            [$workspaceId, $userId]
+        );
+        return $row === null ? null : (string) $row['role'];
+    }
+
+    public function leadOwnerId(string $workspaceId, string $leadId): ?string
+    {
+        $row = $this->db->queryFirst(
+            'SELECT owner_id FROM leads WHERE id = ? AND workspace_id = ? LIMIT 1',
+            [$leadId, $workspaceId]
+        );
+        $owner = (string) ($row['owner_id'] ?? '');
+        return $owner === '' ? null : $owner;
     }
 }

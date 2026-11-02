@@ -173,4 +173,37 @@ class LeadRepository extends BaseRepository implements LeadRepositoryInterface
             [$workspaceId, $userId]
         ) !== null;
     }
+
+    public function memberRole(string $workspaceId, string $userId): ?string
+    {
+        if ($workspaceId === '' || $userId === '') {
+            return null;
+        }
+        $row = $this->db->queryFirst(
+            'SELECT wm.role AS role FROM workspace_members wm JOIN workspaces w ON w.id = wm.workspace_id WHERE wm.workspace_id = ? AND wm.user_id = ? AND w.is_active = 1 LIMIT 1',
+            [$workspaceId, $userId]
+        );
+        return $row === null ? null : (string) $row['role'];
+    }
+
+    public function claimForConversion(string $workspaceId, string $leadId, string $userId): bool
+    {
+        // One conditional UPDATE: of two repeated or concurrent conversions only one matches the row.
+        $now = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
+        return $this->db->execute(
+            "UPDATE leads SET qualification_status = 'converted', updated_by = ?, updated_at = ? WHERE id = ? AND workspace_id = ? AND converted_deal_id IS NULL AND qualification_status <> 'converted'",
+            [$userId, $now, $leadId, $workspaceId]
+        ) === 1;
+    }
+
+    public function linkConvertedDeal(string $workspaceId, string $leadId, string $dealId): void
+    {
+        $n = $this->db->execute(
+            'UPDATE leads SET converted_deal_id = ? WHERE id = ? AND workspace_id = ?',
+            [$dealId, $leadId, $workspaceId]
+        );
+        if ($n !== 1) {
+            throw new \RuntimeException('Failed to link the deal to the lead.');
+        }
+    }
 }
