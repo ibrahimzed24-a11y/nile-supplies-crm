@@ -356,6 +356,87 @@ try {
     $check('batch 5d MySQL smoke', false);
 }
 
+// Batch 5e: duplicate merge on $wpdb (one transaction, FOR UPDATE, workspace from the caller).
+try {
+    $db->execute("INSERT INTO workspaces (id, name, slug, code, is_active) VALUES ('ws-5e1', 'Batch 5e One', 'batch-5e-one', 'E1', 1), ('ws-5e2', 'Batch 5e Two', 'batch-5e-two', 'E2', 1)");
+    $db->execute("INSERT INTO workspace_members (id, workspace_id, user_id, role) VALUES ('m-5e1', 'ws-5e1', '7', 'owner'), ('m-5e2', 'ws-5e2', '7', 'owner')");
+    $db->execute("INSERT INTO pipeline_stages (id, workspace_id, name, slug, sort_order) VALUES ('st-5e', 'ws-5e1', 'Stage', 'stage-5e', 1)");
+    $db->execute("INSERT INTO contacts (id, workspace_id, first_name, last_name, email, created_by) VALUES ('ct-5e-keep', 'ws-5e1', 'Ann', 'Lee', 'ann@example.test', '7'), ('ct-5e-drop', 'ws-5e1', 'Ann', 'Lee', NULL, '7'), ('ct-5e-foreign', 'ws-5e2', 'Ann', 'Lee', NULL, '7')");
+    $db->execute("UPDATE contacts SET phone = '+20 100' WHERE id = 'ct-5e-drop'");
+    $db->execute("INSERT INTO leads (id, workspace_id, name, contact_id) VALUES ('ld-5e', 'ws-5e1', 'Merge lead', 'ct-5e-drop'), ('ld-5e-f', 'ws-5e2', 'Foreign lead', 'ct-5e-foreign')");
+    $db->execute("INSERT INTO deals (id, workspace_id, pipeline_stage_id, contact_id, name) VALUES ('dl-5e', 'ws-5e1', 'st-5e', 'ct-5e-drop', 'Merge deal')");
+    $db->execute("INSERT INTO activities (id, workspace_id, activity_type, related_type, related_id, date_time) VALUES ('ac-5e', 'ws-5e1', 'call', 'contact', 'ct-5e-drop', '2026-11-02 10:00:00')");
+    $db->execute("INSERT INTO notes (id, workspace_id, related_type, related_id, content) VALUES ('nt-5e', 'ws-5e1', 'contact', 'ct-5e-drop', 'Note')");
+    $detection = new \Vendre\Crm\Application\Services\DuplicateDetectionService(new OrganizationRepository($db), new \Vendre\Crm\Infrastructure\Persistence\Repositories\ContactRepository($db), new \Vendre\Crm\Infrastructure\Persistence\Repositories\DuplicateMatchRepository($db));
+    $mergeSvc = new \Vendre\Crm\Application\Services\DuplicateMergeService($db, new AuditLogRepository($db), $detection);
+    $failingAudit = new class ($db) extends AuditLogRepository {
+        public function log(string $workspaceId, string $userId, string $action, string $entityType, string $entityId, ?array $oldValues, ?array $newValues, ?string $ipAddress): void
+        {
+            throw new RuntimeException('injected');
+        }
+    };
+    $failingMerge = new \Vendre\Crm\Application\Services\DuplicateMergeService($db, $failingAudit, $detection);
+    $cell = static fn (string $sql): string => (string) $pdo->query($sql)->fetchColumn();
+    $pairs = $mergeSvc->candidates('ws-5e1', 'contact', '7');
+    $check('MySQL merge: candidates stay in the workspace', $pairs !== [] && !in_array('ct-5e-foreign', array_merge(array_column($pairs, 'a_id'), array_column($pairs, 'b_id')), true));
+
+    try {
+        $failingMerge->merge('ws-5e1', 'contact', 'ct-5e-keep', 'ct-5e-drop', '7');
+        $check('MySQL merge: injected failure surfaces', false);
+    } catch (RuntimeException $e) {
+        $check('MySQL merge: injected failure surfaces', $e->getMessage() === 'injected');
+    }
+    $check('MySQL merge rollback: merged contact still there', $cell("SELECT COUNT(*) FROM wp_vendre_contacts WHERE id = 'ct-5e-drop'") === '1');
+    $check('MySQL merge rollback: lead, deal, activity, note not moved', $cell("SELECT contact_id FROM wp_vendre_leads WHERE id = 'ld-5e'") === 'ct-5e-drop' && $cell("SELECT contact_id FROM wp_vendre_deals WHERE id = 'dl-5e'") === 'ct-5e-drop' && $cell("SELECT related_id FROM wp_vendre_activities WHERE id = 'ac-5e'") === 'ct-5e-drop' && $cell("SELECT related_id FROM wp_vendre_notes WHERE id = 'nt-5e'") === 'ct-5e-drop');
+    $check('MySQL merge rollback: survivor not filled', $cell("SELECT COALESCE(phone, '') FROM wp_vendre_contacts WHERE id = 'ct-5e-keep'") === '');
+
+    $foreignRefused = 0;
+    foreach ([['ct-5e-keep', 'ct-5e-foreign'], ['ct-5e-foreign', 'ct-5e-keep']] as [$s, $m]) {
+        try {
+            $mergeSvc->merge('ws-5e1', 'contact', $s, $m, '7');
+        } catch (\Vendre\Crm\Application\Services\DuplicateMergeException $e) {
+            $foreignRefused += $e->reason === \Vendre\Crm\Application\Services\DuplicateMergeException::NOT_FOUND ? 1 : 0;
+        }
+    }
+    $check('MySQL merge: cross-workspace ids are not found', $foreignRefused === 2);
+    $check('MySQL merge: foreign contact and its lead untouched', $cell("SELECT COUNT(*) FROM wp_vendre_contacts WHERE id = 'ct-5e-foreign'") === '1' && $cell("SELECT contact_id FROM wp_vendre_leads WHERE id = 'ld-5e-f'") === 'ct-5e-foreign');
+
+    $db->execute("UPDATE workspace_members SET role = 'view_only' WHERE id = 'm-5e1'");
+    try {
+        $mergeSvc->merge('ws-5e1', 'contact', 'ct-5e-keep', 'ct-5e-drop', '7');
+        $check('MySQL merge: view_only refused', false);
+    } catch (ActionNotAllowedException $e) {
+        $check('MySQL merge: view_only refused', $cell("SELECT COUNT(*) FROM wp_vendre_contacts WHERE id = 'ct-5e-drop'") === '1');
+    }
+    $db->execute("UPDATE workspace_members SET role = 'manager' WHERE id = 'm-5e1'");
+    try {
+        $mergeSvc->merge('ws-5e1', 'contact', 'ct-5e-keep', 'ct-5e-drop', '7');
+        $check('MySQL merge: manager refused', false);
+    } catch (ActionNotAllowedException $e) {
+        $check('MySQL merge: manager refused', true);
+    }
+    $db->execute("UPDATE workspace_members SET role = 'owner' WHERE id = 'm-5e1'");
+
+    $merged = $mergeSvc->merge('ws-5e1', 'contact', 'ct-5e-keep', 'ct-5e-drop', '7');
+    $check('MySQL merge: commits', $merged['survivor_id'] === 'ct-5e-keep' && $cell("SELECT COUNT(*) FROM wp_vendre_contacts WHERE id = 'ct-5e-drop'") === '0');
+    $check('MySQL merge: related records moved to survivor', $cell("SELECT contact_id FROM wp_vendre_leads WHERE id = 'ld-5e'") === 'ct-5e-keep' && $cell("SELECT contact_id FROM wp_vendre_deals WHERE id = 'dl-5e'") === 'ct-5e-keep' && $cell("SELECT related_id FROM wp_vendre_activities WHERE id = 'ac-5e'") === 'ct-5e-keep' && $cell("SELECT related_id FROM wp_vendre_notes WHERE id = 'nt-5e'") === 'ct-5e-keep');
+    $check('MySQL merge: empty survivor field filled, existing kept', $cell("SELECT phone FROM wp_vendre_contacts WHERE id = 'ct-5e-keep'") === '+20 100' && $cell("SELECT email FROM wp_vendre_contacts WHERE id = 'ct-5e-keep'") === 'ann@example.test');
+    $check('MySQL merge: one audit entry', $cell("SELECT COUNT(*) FROM wp_vendre_audit_logs WHERE action = 'merge' AND entity_id = 'ct-5e-keep'") === '1');
+    $repeatRefused = 0;
+    foreach ([['ct-5e-keep', 'ct-5e-drop'], ['ct-5e-drop', 'ct-5e-keep']] as [$s, $m]) {
+        try {
+            $mergeSvc->merge('ws-5e1', 'contact', $s, $m, '7');
+        } catch (\Vendre\Crm\Application\Services\DuplicateMergeException $e) {
+            $repeatRefused++;
+        }
+    }
+    $check('MySQL merge: repeated merge refused both ways', $repeatRefused === 2);
+    $check('MySQL merge: repeat changed nothing', $cell("SELECT COUNT(*) FROM wp_vendre_contacts WHERE id = 'ct-5e-keep'") === '1' && $cell("SELECT COUNT(*) FROM wp_vendre_audit_logs WHERE action = 'merge'") === '1');
+} catch (Throwable $e) {
+    echo 'batch 5e smoke error: ' . $e->getMessage() . PHP_EOL;
+    $check('batch 5e MySQL smoke', false);
+}
+
 // Engine MigrationRunner (standalone PDO, unprefixed tables) in its own CI database.
 try {
     $pdo->exec('CREATE DATABASE IF NOT EXISTS vendre_engine_ci');
