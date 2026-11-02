@@ -6,7 +6,9 @@ namespace Vendre\Crm\Infrastructure\Persistence\Repositories;
 
 use Vendre\Crm\Domain\Entities\Activity;
 use Vendre\Crm\Domain\RepositoryInterfaces\ActivityRepositoryInterface;
+use Vendre\Crm\Infrastructure\Persistence\CrossWorkspaceAccessException;
 use Vendre\Crm\Infrastructure\Persistence\Database;
+use Vendre\Crm\Infrastructure\Persistence\InvalidRelationshipException;
 
 class ActivityRepository extends BaseRepository implements ActivityRepositoryInterface
 {
@@ -17,6 +19,34 @@ class ActivityRepository extends BaseRepository implements ActivityRepositoryInt
         'id', 'workspace_id', 'activity_type', 'related_type', 'related_id',
         'date_time', 'outcome', 'notes', 'owner_id', 'created_by', 'created_at',
     ];
+
+    /** related_type => table. Any other type is refused. */
+    public const RELATED_TABLES = [
+        'organization' => 'organizations',
+        'contact' => 'contacts',
+        'lead' => 'leads',
+        'deal' => 'deals',
+    ];
+
+    /**
+     * An activity points at one record through related_type/related_id.
+     * That record must exist in the same workspace, whoever calls save().
+     *
+     * @param array<string, mixed> $values
+     */
+    protected function assertReferencesInWorkspace(array $values, string $workspaceId): void
+    {
+        parent::assertReferencesInWorkspace($values, $workspaceId);
+        $table = self::RELATED_TABLES[(string) ($values['related_type'] ?? '')] ?? null;
+        if ($table === null) {
+            throw new InvalidRelationshipException('Unknown related record type.');
+        }
+        $relatedId = (string) ($values['related_id'] ?? '');
+        $sql = sprintf('SELECT 1 FROM `%s` WHERE `id` = ? AND `workspace_id` = ? LIMIT 1', $table);
+        if ($relatedId === '' || $this->db->queryFirst($sql, [$relatedId, $workspaceId]) === null) {
+            throw new CrossWorkspaceAccessException('A linked record does not belong to this workspace.');
+        }
+    }
 
     protected function buildEntity(array $row): object
     {
