@@ -20,6 +20,7 @@ class PermissionRepository implements PermissionRepositoryInterface
 {
     // Actions allowed per role within a workspace.
     private const ROLE_ACTIONS = [
+        'owner' => ['*'],
         'admin' => ['*'],
         'manager' => ['view', 'create', 'edit', 'delete', 'convert', 'import', 'export'],
         'sales' => ['view', 'create', 'edit', 'convert'],
