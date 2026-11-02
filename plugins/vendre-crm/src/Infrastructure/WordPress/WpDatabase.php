@@ -9,8 +9,9 @@ use Vendre\Crm\Infrastructure\Persistence\Database;
 /**
  * Database on top of $wpdb. Every value goes through $wpdb->prepare();
  * engine table names are mapped to {$wpdb->prefix}vendre_*.
- * Deleting a workspace or user (ON DELETE CASCADE) and DROP/TRUNCATE are
- * refused unless an admin has explicitly confirmed it.
+ * TRUNCATE/DROP on VENDRE tables are always refused. A workspace or user is deleted
+ * only through deleteWorkspace()/deleteUser(), which refuse while it still has records
+ * (Option C, RESTRICT).
  */
 class WpDatabase extends Database
 {
@@ -19,8 +20,6 @@ class WpDatabase extends Database
         'pipeline_stages', 'leads', 'deals', 'activities', 'tasks', 'notes',
         'research_records', 'duplicate_matches', 'audit_logs',
     ];
-
-    private bool $cascadeDeleteConfirmed = false;
 
     public function __construct(private object $wpdb)
     {
@@ -33,11 +32,6 @@ class WpDatabase extends Database
             return $this->wpdb->prefix . 'vendre_migrations';
         }
         return in_array($name, self::TABLES, true) ? $this->wpdb->prefix . 'vendre_' . $name : $name;
-    }
-
-    public function confirmCascadeDelete(bool $confirmed): void
-    {
-        $this->cascadeDeleteConfirmed = $confirmed;
     }
 
     public function prefixTables(string $sql): string
@@ -181,13 +175,12 @@ class WpDatabase extends Database
 
     private function guard(string $sql): void
     {
-        if ($this->cascadeDeleteConfirmed) {
-            return;
-        }
         $p = preg_quote($this->wpdb->prefix . 'vendre_', '/');
-        if (preg_match('/^\s*DELETE\s+FROM\s+`?' . $p . '(workspaces|users)`?(\s|$)/i', $sql)
-            || preg_match('/^\s*(TRUNCATE|DROP\s+TABLE)\b[^;]*' . $p . '/i', $sql)) {
-            throw new \RuntimeException('Blocked: this would delete VENDRE data (workspace/user deletes cascade). Needs explicit admin confirmation.');
+        if (preg_match('/^\s*(TRUNCATE|DROP)\b[^;]*' . $p . '/i', $sql)) {
+            throw new \RuntimeException('Blocked: VENDRE never runs TRUNCATE or DROP on its tables.');
+        }
+        if (!$this->deleteChecked && preg_match('/^\s*DELETE\s+FROM\s+`?' . $p . '(workspaces|users)`?(\s|$)/i', $sql)) {
+            throw new \RuntimeException('Blocked: delete a workspace or user only with deleteWorkspace()/deleteUser(), which refuse while it still has records.');
         }
     }
 
