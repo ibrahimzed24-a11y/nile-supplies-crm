@@ -67,7 +67,8 @@ final class ActivitiesAdminPageTest extends IntegrationTestCase
     /** @param array<string, mixed> $fields */
     private function create(array $fields): array
     {
-        return ['op' => 'create', AdminGuard::NONCE_FIELD => 'ok-' . ActivitiesPage::ACTION_CREATE, 'activity_type' => 'call'] + $fields;
+        // The fields under test win over the defaults.
+        return $fields + ['op' => 'create', AdminGuard::NONCE_FIELD => 'ok-' . ActivitiesPage::ACTION_CREATE, 'activity_type' => 'call'];
     }
 
     private function remove(string $id): array
