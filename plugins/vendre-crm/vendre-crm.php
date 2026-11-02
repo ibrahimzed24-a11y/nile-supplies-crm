@@ -287,7 +287,7 @@ function vendre_crm_leads_page(): LeadsPage
     $guard = new AdminGuard($permissions, static fn (string $nonce, string $action): bool => wp_verify_nonce($nonce, $action) !== false);
     $audit = new AuditLogRepository($db);
     return new LeadsPage(
-        new LeadService(new LeadRepository($db), new DealRepository($db), $audit),
+        new LeadService(new LeadRepository($db), new DealRepository($db), $audit, $db),
         new OrganizationService(new OrganizationRepository($db), $audit, new WpSession($permissions)),
         new ContactService(new ContactRepository($db), $audit),
         $guard,
@@ -364,7 +364,7 @@ function vendre_crm_deals_page(): DealsPage
         new PipelineStageRepository($db),
         new OrganizationService(new OrganizationRepository($db), $audit, new WpSession($permissions)),
         new ContactService(new ContactRepository($db), $audit),
-        new LeadService(new LeadRepository($db), new DealRepository($db), $audit),
+        new LeadService(new LeadRepository($db), new DealRepository($db), $audit, $db),
         $guard,
         static fn (string $action): string => wp_nonce_field($action, AdminGuard::NONCE_FIELD, true, false),
         admin_url('admin-post.php'),
@@ -505,7 +505,7 @@ function vendre_crm_activities_page(): ActivitiesPage
         new ActivityService(new ActivityRepository($db), $audit),
         new OrganizationService(new OrganizationRepository($db), $audit, new WpSession($permissions)),
         new ContactService(new ContactRepository($db), $audit),
-        new LeadService(new LeadRepository($db), new DealRepository($db), $audit),
+        new LeadService(new LeadRepository($db), new DealRepository($db), $audit, $db),
         new DealService(new DealRepository($db), $audit),
         $guard,
         static fn (string $action): string => wp_nonce_field($action, AdminGuard::NONCE_FIELD, true, false),
@@ -579,7 +579,7 @@ function vendre_crm_research_page(): ResearchPage
         new ResearchService(new ResearchRecordRepository($db), $audit),
         new OrganizationService(new OrganizationRepository($db), $audit, new WpSession($permissions)),
         new ContactService(new ContactRepository($db), $audit),
-        new LeadService(new LeadRepository($db), new DealRepository($db), $audit),
+        new LeadService(new LeadRepository($db), new DealRepository($db), $audit, $db),
         new DealService(new DealRepository($db), $audit),
         $guard,
         static fn (string $action): string => wp_nonce_field($action, AdminGuard::NONCE_FIELD, true, false),
