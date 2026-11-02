@@ -23,4 +23,13 @@ interface LeadRepositoryInterface extends CrudRepositoryInterface
 
     /** True when $userId is a member of $workspaceId and the workspace is active. */
     public function isActiveMember(string $workspaceId, string $userId): bool;
+
+    /** Role of the user in the workspace, null when not a member of an active workspace. */
+    public function memberRole(string $workspaceId, string $userId): ?string;
+
+    /** Marks the lead converted only if it is not converted yet; false when someone else already did. */
+    public function claimForConversion(string $workspaceId, string $leadId, string $userId): bool;
+
+    /** Links the deal created from the lead; throws when the lead row is not updated. */
+    public function linkConvertedDeal(string $workspaceId, string $leadId, string $dealId): void;
 }

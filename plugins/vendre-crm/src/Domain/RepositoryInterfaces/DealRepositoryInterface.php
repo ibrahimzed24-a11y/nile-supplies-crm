@@ -24,4 +24,10 @@ interface DealRepositoryInterface extends CrudRepositoryInterface
     public function countWonDeals(string $workspaceId): int;
 
     public function countLostDeals(string $workspaceId): int;
+
+    /** Role of the user in the workspace, null when not a member of an active workspace. */
+    public function memberRole(string $workspaceId, string $userId): ?string;
+
+    /** Owner of the lead in the workspace, null when none or the lead is not found. */
+    public function leadOwnerId(string $workspaceId, string $leadId): ?string;
 }
