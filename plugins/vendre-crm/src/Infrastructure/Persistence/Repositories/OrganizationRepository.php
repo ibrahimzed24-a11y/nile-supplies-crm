@@ -7,6 +7,7 @@ namespace Vendre\Crm\Infrastructure\Persistence\Repositories;
 use Vendre\Crm\Domain\Entities\Organization;
 use Vendre\Crm\Domain\RepositoryInterfaces\OrganizationRepositoryInterface;
 use Vendre\Crm\Infrastructure\Persistence\Database;
+use Vendre\Crm\Infrastructure\Persistence\DeletionBlockedException;
 
 /**
  * @param array<string, mixed> $filters
@@ -108,5 +109,31 @@ class OrganizationRepository extends BaseRepository implements OrganizationRepos
         $sql .= ' WHERE `workspace_id` = :workspace_id AND `website` = :website LIMIT 1';
         $row = $this->db->queryFirst($sql, $params);
         return $row === null ? null : $this->buildEntity($row);
+    }
+
+    /**
+     * Contacts, leads and deals point at an organization with ON DELETE SET NULL,
+     * so the database alone would silently unlink them. Refuse the delete instead
+     * while any record still references the organization.
+     *
+     * @throws DeletionBlockedException with counts per dependent table
+     */
+    public function deleteInWorkspace(string $workspaceId, string $id): bool
+    {
+        if ($workspaceId === '' || $id === '' || $this->findInWorkspace($workspaceId, $id) === null) {
+            return false;
+        }
+        $counts = [];
+        foreach (['contacts', 'leads', 'deals'] as $table) {
+            $row = $this->db->queryFirst(sprintf('SELECT COUNT(*) AS n FROM `%s` WHERE `organization_id` = ?', $table), [$id]);
+            $n = (int) ($row['n'] ?? 0);
+            if ($n > 0) {
+                $counts[$table] = $n;
+            }
+        }
+        if ($counts !== []) {
+            throw new DeletionBlockedException('This organization still has linked records.', $counts);
+        }
+        return parent::deleteInWorkspace($workspaceId, $id);
     }
 }
