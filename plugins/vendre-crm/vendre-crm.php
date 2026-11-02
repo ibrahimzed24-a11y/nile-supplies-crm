@@ -717,3 +717,49 @@ add_action('admin_post_' . ResearchPage::POST_ACTION, static function (): void {
     wp_safe_redirect(add_query_arg(['page' => ResearchPage::SLUG, 'vendre_notice' => $notice], admin_url('admin.php')));
     exit;
 });
+
+function vendre_crm_search_page(): \Vendre\Crm\Presentation\Admin\SearchPage
+{
+    $db = vendre_crm_db();
+    $permissions = new WpPermissionRepository($db);
+    $guard = new AdminGuard($permissions, static fn (string $nonce, string $action): bool => wp_verify_nonce($nonce, $action) !== false);
+    return new \Vendre\Crm\Presentation\Admin\SearchPage(
+        new \Vendre\Crm\Application\Services\CrmSearchService($db),
+        $guard,
+        static fn (string $action): string => wp_nonce_field($action, AdminGuard::NONCE_FIELD, false, false),
+        static fn (string $action): string => wp_create_nonce($action),
+    );
+}
+
+add_action('admin_menu', static function (): void {
+    add_submenu_page('vendre-crm', __('Search', 'vendre-crm'), __('Search', 'vendre-crm'), 'vendre_read', \Vendre\Crm\Presentation\Admin\SearchPage::SLUG, 'vendre_crm_render_search');
+}, 18);
+
+function vendre_crm_render_search(): void
+{
+    if (!current_user_can('vendre_read')) {
+        wp_die(esc_html__('Not allowed.', 'vendre-crm'), '', ['response' => 403]);
+    }
+    $auth = new WpAuthRepository(vendre_crm_db());
+    $user = $auth->current();
+    if ($user === null) {
+        wp_die(esc_html__('Not allowed.', 'vendre-crm'), '', ['response' => 403]);
+    }
+    $auth->syncMirror($user);
+    // The workspace comes from the session only, never from the request.
+    $workspaceId = (new WpSession(new WpPermissionRepository(vendre_crm_db())))->workspaceId();
+    $query = [
+        'q' => vendre_crm_request_string($_GET, 'q'),
+        'type' => sanitize_key(vendre_crm_request_string($_GET, 'type')),
+        'paged' => (string) absint(vendre_crm_request_string($_GET, 'paged')),
+        AdminGuard::NONCE_FIELD => vendre_crm_request_string($_GET, AdminGuard::NONCE_FIELD),
+    ];
+    try {
+        // SearchPage escapes every value it prints (Html::e). Search is read only: no admin-post handler.
+        echo vendre_crm_search_page()->render($user, $workspaceId, $query); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+    } catch (AccessDeniedException $e) {
+        echo '<div class="wrap"><h1>' . esc_html__('Search', 'vendre-crm') . '</h1><p>'
+            . esc_html__('Choose a workspace you belong to on the VENDRE CRM page first.', 'vendre-crm')
+            . '</p></div>';
+    }
+}
