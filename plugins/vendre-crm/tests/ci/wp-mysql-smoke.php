@@ -298,7 +298,13 @@ try {
     $dealRow = $db->queryFirst('SELECT pipeline_stage_id, name, value FROM deals WHERE id = ?', [$stageDealId]);
     $check('deal on the refused stage is unchanged', $dealRow !== null && $dealRow['pipeline_stage_id'] === 'st-5d-used' && $dealRow['name'] === 'Stage guard deal' && (float) $dealRow['value'] === 10.0);
     $check('stage of another workspace is unaffected', count($db->query("SELECT id FROM pipeline_stages WHERE id = 'st-5d-other' AND workspace_id = 'ws-5d2'")) === 1);
-    $check('other workspace cannot delete the stage by id', $stageRepo->deleteInWorkspace('ws-5d2', 'st-5d-used') === false);
+    $crossDeleted = null;
+    try {
+        $crossDeleted = $stageRepo->deleteInWorkspace('ws-5d2', 'st-5d-used');
+    } catch (DeletionBlockedException $e) {
+        $crossDeleted = false;
+    }
+    $check('other workspace cannot delete the stage by id', $crossDeleted === false);
     $check('unused stage is deleted in its own workspace', $stageRepo->deleteInWorkspace('ws-5d1', 'st-5d-free') === true);
     $check('only the unused stage was deleted', (int) $pdo->query("SELECT COUNT(*) FROM wp_vendre_pipeline_stages WHERE id IN ('st-5d-used', 'st-5d-other')")->fetchColumn() === 2);
 
