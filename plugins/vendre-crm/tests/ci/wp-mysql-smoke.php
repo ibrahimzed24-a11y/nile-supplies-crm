@@ -21,6 +21,12 @@ use Vendre\Crm\Infrastructure\WordPress\WpMigrationRunner;
 use Vendre\Crm\Infrastructure\WordPress\WpPermissionRepository;
 use Vendre\Crm\Domain\Entities\ResearchRecord;
 use Vendre\Crm\Infrastructure\Persistence\Repositories\ResearchRecordRepository;
+use Vendre\Crm\Application\Services\ActionNotAllowedException;
+use Vendre\Crm\Application\Services\LeadService;
+use Vendre\Crm\Domain\Entities\Deal;
+use Vendre\Crm\Infrastructure\Persistence\Repositories\AuditLogRepository;
+use Vendre\Crm\Infrastructure\Persistence\Repositories\DealRepository;
+use Vendre\Crm\Infrastructure\Persistence\Repositories\PipelineStageRepository;
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
@@ -270,6 +276,74 @@ $db->execute("DELETE FROM workspace_members WHERE id = 'm-1'");
 $check('membership removed: no access to ws-a', !$perm->isMember('7', 'ws-a') && !$perm->can($user, 'view', 'lead', $wsA));
 $check('empty workspace ws-b can be deleted', $db->deleteWorkspace('ws-b') === 1);
 
+
+// Batch 5d: pipeline stage deletion guard and atomic lead conversion on the MySQL adapter.
+try {
+    $db->execute("INSERT INTO workspaces (id, name, slug, code, is_active) VALUES ('ws-5d1', 'Batch 5d One', 'batch-5d-one', 'B1', 1), ('ws-5d2', 'Batch 5d Two', 'batch-5d-two', 'B2', 1)");
+    $db->execute("INSERT INTO workspace_members (id, workspace_id, user_id, role) VALUES ('m-5d1', 'ws-5d1', '7', 'sales')");
+    $stageSql = 'INSERT INTO pipeline_stages (id, workspace_id, name, slug, sort_order, is_default, is_closed_won, is_closed_lost) VALUES (?, ?, ?, ?, 1, 0, 0, 0)';
+    $db->execute($stageSql, ['st-5d-used', 'ws-5d1', 'Used', 'used']);
+    $db->execute($stageSql, ['st-5d-free', 'ws-5d1', 'Free', 'free']);
+    $db->execute($stageSql, ['st-5d-other', 'ws-5d2', 'Other', 'other']);
+    $dealRepo = new DealRepository($db);
+    $stageDealId = $dealRepo->save(new Deal(null, 'ws-5d1', 'st-5d-used', null, null, null, 'Stage guard deal', 10.0, 'USD', null, 5, null, null, null, '7', '7', '7', $now, null));
+    $stageRepo = new PipelineStageRepository($db);
+    try {
+        $stageRepo->deleteInWorkspace('ws-5d1', 'st-5d-used');
+        $check('stage with a deal: deletion rejected', false);
+    } catch (DeletionBlockedException $e) {
+        $check('stage with a deal: deletion rejected', true);
+    }
+    $check('stage with a deal still exists', count($db->query("SELECT id FROM pipeline_stages WHERE id = 'st-5d-used'")) === 1);
+    $dealRow = $db->queryFirst('SELECT pipeline_stage_id, name, value FROM deals WHERE id = ?', [$stageDealId]);
+    $check('deal on the refused stage is unchanged', $dealRow !== null && $dealRow['pipeline_stage_id'] === 'st-5d-used' && $dealRow['name'] === 'Stage guard deal' && (float) $dealRow['value'] === 10.0);
+    $check('stage of another workspace is unaffected', count($db->query("SELECT id FROM pipeline_stages WHERE id = 'st-5d-other' AND workspace_id = 'ws-5d2'")) === 1);
+    $check('other workspace cannot delete the stage by id', $stageRepo->deleteInWorkspace('ws-5d2', 'st-5d-used') === false);
+    $check('unused stage is deleted in its own workspace', $stageRepo->deleteInWorkspace('ws-5d1', 'st-5d-free') === true);
+    $check('only the unused stage was deleted', (int) $pdo->query("SELECT COUNT(*) FROM wp_vendre_pipeline_stages WHERE id IN ('st-5d-used', 'st-5d-other')")->fetchColumn() === 2);
+
+    // Lead conversion is one transaction on $wpdb (START TRANSACTION / COMMIT / ROLLBACK).
+    $audit = new AuditLogRepository($db);
+    $leadSvc = new LeadService(new LeadRepository($db), $dealRepo, $audit, $db);
+    $smokeLead = $leadSvc->createLead('ws-5d1', ['name' => 'Smoke Lead'], '7');
+    $failingDeals = new class ($db) extends DealRepository {
+        public function findInWorkspace(string $workspaceId, string $id): ?object
+        {
+            throw new RuntimeException('injected');
+        }
+    };
+    $failingSvc = new LeadService(new LeadRepository($db), $failingDeals, $audit, $db);
+    try {
+        $failingSvc->convertToDeal('ws-5d1', (string) $smokeLead->id, ['pipeline_stage_id' => 'st-5d-used'], '7');
+        $check('MySQL conversion: injected failure surfaces', false);
+    } catch (RuntimeException $e) {
+        $check('MySQL conversion: injected failure surfaces', $e->getMessage() === 'injected');
+    }
+    $check('MySQL rollback: no deal was left', (int) $pdo->query("SELECT COUNT(*) FROM wp_vendre_deals WHERE lead_id = " . $pdo->quote((string) $smokeLead->id))->fetchColumn() === 0);
+    $leadRow = $db->queryFirst('SELECT qualification_status, converted_deal_id FROM leads WHERE id = ?', [(string) $smokeLead->id]);
+    $check('MySQL rollback: lead is not converted', $leadRow !== null && $leadRow['qualification_status'] !== 'converted' && $leadRow['converted_deal_id'] === null);
+    $converted = $leadSvc->convertToDeal('ws-5d1', (string) $smokeLead->id, ['pipeline_stage_id' => 'st-5d-used'], '7');
+    $check('MySQL conversion commits deal and lead together', $converted['lead']->isConverted() && $converted['lead']->convertedDealId === $converted['deal']->id && $converted['deal']->ownerId === '7');
+    try {
+        $leadSvc->convertToDeal('ws-5d1', (string) $smokeLead->id, ['pipeline_stage_id' => 'st-5d-used'], '7');
+        $check('MySQL: repeated conversion refused', false);
+    } catch (DomainException $e) {
+        $check('MySQL: repeated conversion refused', true);
+    }
+    $check('MySQL: still exactly one deal for the lead', (int) $pdo->query("SELECT COUNT(*) FROM wp_vendre_deals WHERE lead_id = " . $pdo->quote((string) $smokeLead->id))->fetchColumn() === 1);
+    $viewLead = $leadSvc->createLead('ws-5d1', ['name' => 'View Only Lead'], '7');
+    $db->execute("UPDATE workspace_members SET role = 'view_only' WHERE id = 'm-5d1'");
+    try {
+        $leadSvc->convertToDeal('ws-5d1', (string) $viewLead->id, ['pipeline_stage_id' => 'st-5d-used'], '7');
+        $check('MySQL: view_only cannot convert', false);
+    } catch (ActionNotAllowedException $e) {
+        $check('MySQL: view_only cannot convert', true);
+    }
+    $check('MySQL: refused view_only conversion changed nothing', (int) $pdo->query("SELECT COUNT(*) FROM wp_vendre_deals WHERE lead_id = " . $pdo->quote((string) $viewLead->id))->fetchColumn() === 0);
+} catch (Throwable $e) {
+    echo 'batch 5d smoke error: ' . $e->getMessage() . PHP_EOL;
+    $check('batch 5d MySQL smoke', false);
+}
 
 // Engine MigrationRunner (standalone PDO, unprefixed tables) in its own CI database.
 try {
