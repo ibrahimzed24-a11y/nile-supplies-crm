@@ -10,7 +10,7 @@ use Vendre\Crm\Domain\Entities\Lead;
 use Vendre\Crm\Domain\RepositoryInterfaces\AuditLogRepositoryInterface;
 use Vendre\Crm\Domain\RepositoryInterfaces\DealRepositoryInterface;
 use Vendre\Crm\Domain\RepositoryInterfaces\LeadRepositoryInterface;
-use Vendre\Crm\Infrastructure\Persistence\CrossWorkspaceAccessException;
+use Vendre\Crm\Infrastructure\Persistence\Database;
 
 /**
  * Business logic for leads, including conversion into deals.
@@ -26,6 +26,7 @@ class LeadService
         private LeadRepositoryInterface $leadRepo,
         private DealRepositoryInterface $dealRepo,
         private AuditLogRepositoryInterface $auditRepo,
+        private Database $db,
     ) {}
 
     /**
@@ -174,18 +175,21 @@ class LeadService
     }
 
     /**
-     * Convert a lead into a deal. Enforced here, not only in a form handler:
-     * - $userId is the authenticated user and must be an active member of
-     *   $workspaceId; without one, or for a non-member, nothing is written.
+     * Convert a lead into a deal, as ONE atomic operation. Enforced here, not only in a form handler:
+     * - $userId is the authenticated user: an active member of $workspaceId whose role
+     *   may convert (owner, admin, manager, sales; never view_only). Otherwise nothing is written.
+     * - Everything runs in one database transaction (Database::transactional, which is
+     *   START TRANSACTION / COMMIT / ROLLBACK on the WordPress adapter too). The lead is
+     *   claimed with one conditional UPDATE, so of two repeated or concurrent requests only
+     *   one converts; the other is refused. Any failure after that rolls back the claim,
+     *   the deal and the audit rows: a deal never exists next to an unconverted lead.
      * - The deal's created_by and updated_by are $userId. owner_id, created_by,
      *   updated_by and workspace_id in $dealData are ignored.
      * - Owner rule: the deal keeps the lead's owner while that owner is still an
      *   active member of the workspace; otherwise the acting user owns it.
-     *   Conversion never assigns a deal to anyone else.
      * - The pipeline stage is required. Stage, organization, contact and lead must
-     *   be in $workspaceId and the contact must fit the organization (checked by
-     *   the repositories). The deal is saved before the lead is touched, so a
-     *   refused conversion leaves the lead as it was.
+     *   be in $workspaceId and agree with each other (checked by the repositories
+     *   inside the transaction); a mismatch is refused, never rewritten.
      *
      * @param array<string, mixed> $dealData
      * @return array{lead: Lead, deal: Deal}
@@ -197,99 +201,79 @@ class LeadService
         ?string $userId = null,
         ?string $ip = null
     ): array {
-        if ($userId === null || $userId === '' || !$this->leadRepo->isActiveMember($workspaceId, $userId)) {
-            throw new CrossWorkspaceAccessException('You are not a member of this workspace.');
-        }
-        $lead = $this->getLead($workspaceId, $leadId);
-        if ($lead === null) {
-            throw new \DomainException('Lead not found or not accessible.');
-        }
-        if ($lead->isConverted()) {
-            throw new \DomainException('Lead is already converted.');
-        }
+        ActorPolicy::authorize($this->leadRepo->memberRole(...), $workspaceId, $userId, 'convert');
+        $userId = (string) $userId;
 
-        $oldLead = $this->entityToArray($lead);
+        return $this->db->transactional(function () use ($workspaceId, $leadId, $dealData, $userId, $ip): array {
+            $lead = $this->getLead($workspaceId, $leadId);
+            if ($lead === null) {
+                throw new \DomainException('Lead not found or not accessible.');
+            }
+            if ($lead->isConverted()) {
+                throw new \DomainException('Lead is already converted.');
+            }
 
-        $stageId = self::text($dealData, 'pipeline_stage_id');
-        if ($stageId === null) {
-            throw new \InvalidArgumentException('Pipeline stage is required.');
-        }
-        $value = (float) (is_numeric($dealData['value'] ?? null) ? $dealData['value'] : 0);
-        $probability = (int) (is_numeric($dealData['probability'] ?? null) ? $dealData['probability'] : 0);
-        if ($value < 0) {
-            throw new \InvalidArgumentException('Deal value must be non-negative.');
-        }
-        if ($probability < 0 || $probability > 100) {
-            throw new \InvalidArgumentException('Probability must be between 0 and 100.');
-        }
-        $closeDate = self::text($dealData, 'expected_close_date');
-        $followUp = self::text($dealData, 'next_follow_up');
+            $oldLead = $this->entityToArray($lead);
 
-        $ownerId = $lead->ownerId !== null && $lead->ownerId !== '' && $this->leadRepo->isActiveMember($workspaceId, $lead->ownerId)
-            ? $lead->ownerId
-            : $userId;
+            $stageId = self::text($dealData, 'pipeline_stage_id');
+            if ($stageId === null) {
+                throw new \InvalidArgumentException('Pipeline stage is required.');
+            }
+            $value = (float) (is_numeric($dealData['value'] ?? null) ? $dealData['value'] : 0);
+            $probability = (int) (is_numeric($dealData['probability'] ?? null) ? $dealData['probability'] : 0);
+            if ($value < 0) {
+                throw new \InvalidArgumentException('Deal value must be non-negative.');
+            }
+            if ($probability < 0 || $probability > 100) {
+                throw new \InvalidArgumentException('Probability must be between 0 and 100.');
+            }
+            $closeDate = self::text($dealData, 'expected_close_date');
+            $followUp = self::text($dealData, 'next_follow_up');
 
-        $deal = new Deal(
-            null,
-            $workspaceId,
-            $stageId,
-            $lead->organizationId,
-            $lead->contactId,
-            $lead->id,
-            self::text($dealData, 'name') ?? $lead->name,
-            $value,
-            self::text($dealData, 'currency') ?? 'USD',
-            $closeDate !== null ? new \DateTimeImmutable($closeDate) : null,
-            $probability,
-            self::text($dealData, 'lost_reason'),
-            $followUp !== null ? new \DateTimeImmutable($followUp) : null,
-            self::text($dealData, 'notes'),
-            $ownerId, // owner rule above; owner_id in $dealData is ignored
-            $userId,
-            $userId,
-            new \DateTimeImmutable(),
-        );
-        // A refused deal (foreign stage, mismatched contact) throws here, before the lead changes.
-        $dealId = $this->dealRepo->save($deal);
+            $ownerId = $lead->ownerId !== null && $lead->ownerId !== '' && $this->leadRepo->isActiveMember($workspaceId, $lead->ownerId)
+                ? $lead->ownerId
+                : $userId;
 
-        // Mark the lead as converted and link the deal (history preserved).
-        $leadWithDeal = new Lead(
-            $lead->id,
-            $lead->workspaceId,
-            $lead->organizationId,
-            $lead->contactId,
-            $lead->name,
-            $lead->industry,
-            $lead->country,
-            $lead->website,
-            $lead->email,
-            $lead->phone,
-            $lead->leadSource,
-            'converted',
-            $lead->leadPriority,
-            $lead->leadScore,
-            $lead->researchNotes,
-            $lead->verificationStatus,
-            $lead->evidenceReferences,
-            $lead->nextAction,
-            $lead->ownerId,
-            $dealId,
-            $lead->createdBy,
-            $userId,
-            $lead->createdAt,
-            new \DateTimeImmutable(),
-        );
-        $this->leadRepo->save($leadWithDeal);
+            // Claim first: a repeated or concurrent conversion matches no row and stops here.
+            if (!$this->leadRepo->claimForConversion($workspaceId, $leadId, $userId)) {
+                throw new \DomainException('Lead is already converted.');
+            }
 
-        $newDeal = $this->dealRepo->findInWorkspace($workspaceId, $dealId);
-        if ($newDeal === null) {
-            throw new \RuntimeException('Failed to create deal from lead.');
-        }
+            $deal = new Deal(
+                null,
+                $workspaceId,
+                $stageId,
+                $lead->organizationId,
+                $lead->contactId,
+                $leadId,
+                self::text($dealData, 'name') ?? $lead->name,
+                $value,
+                self::text($dealData, 'currency') ?? 'USD',
+                $closeDate !== null ? new \DateTimeImmutable($closeDate) : null,
+                $probability,
+                self::text($dealData, 'lost_reason'),
+                $followUp !== null ? new \DateTimeImmutable($followUp) : null,
+                self::text($dealData, 'notes'),
+                $ownerId, // owner rule above; owner_id in $dealData is ignored
+                $userId,
+                $userId,
+                new \DateTimeImmutable(),
+            );
+            // A refused deal (foreign stage, mismatched contact) throws here and the claim is rolled back.
+            $dealId = $this->dealRepo->save($deal);
+            $this->leadRepo->linkConvertedDeal($workspaceId, $leadId, $dealId);
 
-        $this->auditRepo->log($workspaceId, $userId ?? 'system', 'convert', 'lead', $lead->id, $oldLead, ['converted_deal_id' => $dealId], $ip);
-        $this->auditRepo->log($workspaceId, $userId ?? 'system', 'create', 'deal', $dealId, null, $this->dealToArray($newDeal), $ip);
+            $newDeal = $this->dealRepo->findInWorkspace($workspaceId, $dealId);
+            $newLead = $this->leadRepo->findInWorkspace($workspaceId, $leadId);
+            if ($newDeal === null || $newLead === null) {
+                throw new \RuntimeException('Failed to create deal from lead.');
+            }
 
-        return ['lead' => $leadWithDeal, 'deal' => $newDeal];
+            $this->auditRepo->log($workspaceId, $userId, 'convert', 'lead', $leadId, $oldLead, ['converted_deal_id' => $dealId], $ip);
+            $this->auditRepo->log($workspaceId, $userId, 'create', 'deal', $dealId, null, $this->dealToArray($newDeal), $ip);
+
+            return ['lead' => $newLead, 'deal' => $newDeal];
+        });
     }
 
     /**

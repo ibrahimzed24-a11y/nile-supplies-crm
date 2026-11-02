@@ -53,10 +53,28 @@ class DealService
         return $this->dealRepo->findByStage($workspaceId, $stageId, $page, $perPage);
     }
 
+    /**
+     * Ownership comes from the server, never from the request: owner_id, created_by,
+     * updated_by and workspace_id in $raw are ignored. The actor ($userId) must be an
+     * active member whose role may create deals. Owner rule (same as lead conversion):
+     * the owner of the linked lead while that owner is still an active member,
+     * otherwise the acting user. A lead's organization and contact must match the
+     * deal's (checked by the repository before anything is written).
+     */
     public function createDeal(string $workspaceId, array $raw, ?string $userId = null, ?string $ip = null): Deal
     {
+        ActorPolicy::authorize($this->dealRepo->memberRole(...), $workspaceId, $userId, 'create');
+        $userId = (string) $userId;
         $data = DealData::fromArray($raw);
         $this->validateDeal($data);
+
+        $ownerId = $userId;
+        if ($data->leadId !== null && $data->leadId !== '') {
+            $leadOwner = $this->dealRepo->leadOwnerId($workspaceId, $data->leadId);
+            if ($leadOwner !== null && $this->dealRepo->memberRole($workspaceId, $leadOwner) !== null) {
+                $ownerId = $leadOwner;
+            }
+        }
 
         $entity = new Deal(
             null,
@@ -73,9 +91,9 @@ class DealService
             $data->lostReason,
             $data->nextFollowUp,
             $data->notes,
-            $data->ownerId,
-            $data->createdBy ?? $userId,
-            $data->updatedBy ?? $userId,
+            $ownerId,
+            $userId,
+            $userId,
             new \DateTimeImmutable(),
         );
 
@@ -85,12 +103,20 @@ class DealService
             throw new \RuntimeException('Failed to persist deal.');
         }
 
-        $this->auditRepo->log($workspaceId, $userId ?? 'system', 'create', 'deal', $id, null, $this->entityToArray($entity), $ip);
+        $this->auditRepo->log($workspaceId, $userId, 'create', 'deal', $id, null, $this->entityToArray($entity), $ip);
         return $entity;
     }
 
+    /**
+     * Keeps the existing owner and author: owner_id, created_by, updated_by and
+     * workspace_id in $raw are ignored (a hand-over goes through transferOwner()).
+     * updated_by is the acting user. The relationships are checked before the save,
+     * so a refused update leaves the stored deal as it was.
+     */
     public function updateDeal(string $workspaceId, string $id, array $raw, ?string $userId = null, ?string $ip = null): Deal
     {
+        ActorPolicy::authorize($this->dealRepo->memberRole(...), $workspaceId, $userId, 'edit');
+        $userId = (string) $userId;
         $existing = $this->getDeal($workspaceId, $id);
         if ($existing === null) {
             throw new \DomainException('Deal not found or not accessible.');
@@ -115,15 +141,60 @@ class DealService
             $data->lostReason,
             $data->nextFollowUp,
             $data->notes,
-            $data->ownerId,
+            $existing->ownerId,
             $existing->createdBy,
-            $data->updatedBy ?? $userId,
+            $userId,
             $existing->createdAt,
             new \DateTimeImmutable(),
         );
 
         $this->dealRepo->save($entity);
-        $this->auditRepo->log($workspaceId, $userId ?? 'system', 'update', 'deal', $id, $old, $this->entityToArray($entity), $ip);
+        $this->auditRepo->log($workspaceId, $userId, 'update', 'deal', $id, $old, $this->entityToArray($entity), $ip);
+        return $entity;
+    }
+
+    /**
+     * The only way to change a deal's owner: the actor must be an owner, admin or
+     * manager of the workspace and the new owner an active member of the same workspace.
+     */
+    public function transferOwner(string $workspaceId, string $dealId, string $newOwnerId, ?string $userId = null, ?string $ip = null): Deal
+    {
+        $role = ActorPolicy::authorize($this->dealRepo->memberRole(...), $workspaceId, $userId, 'edit');
+        if (!in_array($role, ActorPolicy::TRANSFER_ROLES, true)) {
+            throw new ActionNotAllowedException(sprintf('Your role (%s) may not transfer deal ownership.', $role));
+        }
+        $userId = (string) $userId;
+        $deal = $this->getDeal($workspaceId, $dealId);
+        if ($deal === null) {
+            throw new \DomainException('Deal not found or not accessible.');
+        }
+        if ($this->dealRepo->memberRole($workspaceId, $newOwnerId) === null) {
+            throw new \Vendre\Crm\Infrastructure\Persistence\CrossWorkspaceAccessException('The new owner is not an active member of this workspace.');
+        }
+        $old = $this->entityToArray($deal);
+        $entity = new Deal(
+            $deal->id,
+            $deal->workspaceId,
+            $deal->pipelineStageId,
+            $deal->organizationId,
+            $deal->contactId,
+            $deal->leadId,
+            $deal->name,
+            $deal->value,
+            $deal->currency,
+            $deal->expectedCloseDate,
+            $deal->probability,
+            $deal->lostReason,
+            $deal->nextFollowUp,
+            $deal->notes,
+            $newOwnerId,
+            $deal->createdBy,
+            $userId,
+            $deal->createdAt,
+            new \DateTimeImmutable(),
+        );
+        $this->dealRepo->save($entity);
+        $this->auditRepo->log($workspaceId, $userId, 'update', 'deal', $dealId, $old, $this->entityToArray($entity), $ip);
         return $entity;
     }
 
