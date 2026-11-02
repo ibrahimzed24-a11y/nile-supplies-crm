@@ -122,5 +122,12 @@
 - `vendre-crm.php`: the pipeline POST whitelist now also reads `name`, `color`, `direction`, `is_closed_won`, `is_closed_lost`.
 - Tests: `tests/Integration/PipelineStagesAdminTest.php`.
 
+## Batch 5d final verification (stage deletion order, MySQL)
+- Run #19 (commit d071ee0): failed. Run #20 (commit 923800d, run 41488322532): Success, lint and phpunit jobs green; PHPUnit OK (264 tests, 757 assertions); the MySQL smoke step passed with every Batch 5d check, but its cross-workspace stage check accepted either a refusal or a blocked-delete exception.
+- Fix: `PipelineStageRepository::deleteInWorkspace` now confirms the stage belongs to the workspace first (returns false, no exception, no Deal count for a foreign or missing stage); only then are Deals counted (same-workspace stage with Deals: `DeletionBlockedException`) and an unused stage deleted. The service already looked the stage up in the workspace first; the admin screen keeps the owner/admin permission check.
+- Tests: `tests/Integration/StageDeletionOrderTest.php` (4 tests: same-workspace stage with Deals rejected with count, foreign stage with Deals returns false and changes nothing, foreign unused/missing stage not deleted, unused stage deleted and neighbours stay). The MySQL smoke now requires `false` and no exception for the foreign stage, and checks the foreign stage and its Deal are unchanged.
+- Run #21 (commit 03eb6b0, run 41490805161): Success. Lint passed. PHPUnit OK (268 tests, 771 assertions). MySQL smoke step passed on the real CI MySQL service with 0 FAIL lines: stage with Deal rejected, stage and Deal unchanged, foreign stage rejected without Deal count, foreign stage and its Deal unchanged, unused stage deleted, conversion rollback on injected failure (no Deal left, Lead not converted), View Only denied at service level with nothing written.
+- Remaining risks: the smoke covers the repository and LeadService layers on MySQL, not the browser screens on MySQL; the page-level permission check for stage deletion is covered by SQLite PHPUnit only; the CI log viewer lazy-loads lines, so the PASS lines were read from the rendered log, not from a downloaded log file.
+
 ## Not yet done (next batches)
 Screens for Duplicates, Search, CSV import and Reports, each built on AdminGuard in the same pattern. The Tasks screen is in progress with another agent.
