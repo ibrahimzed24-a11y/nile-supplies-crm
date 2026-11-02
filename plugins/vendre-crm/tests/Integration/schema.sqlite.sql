@@ -1,24 +1,10 @@
 -- SQLite-compatible test schema for VENDRE CRM integration tests.
 -- Mirrors src/Infrastructure/Persistence/Migrations/*.sql (MySQL canonical).
--- Used only by the isolated integration test suite.
+-- Used only by the isolated integration test suite. Each test starts on a fresh
+-- in-memory database. Deletes are RESTRICT on workspaces and users (migration 16).
 
 PRAGMA foreign_keys = ON;
 
-DROP TABLE IF EXISTS `vendre_migrations`;
-DROP TABLE IF EXISTS `audit_logs`;
-DROP TABLE IF EXISTS `duplicate_matches`;
-DROP TABLE IF EXISTS `research_records`;
-DROP TABLE IF EXISTS `notes`;
-DROP TABLE IF EXISTS `tasks`;
-DROP TABLE IF EXISTS `activities`;
-DROP TABLE IF EXISTS `deals`;
-DROP TABLE IF EXISTS `leads`;
-DROP TABLE IF EXISTS `pipeline_stages`;
-DROP TABLE IF EXISTS `contacts`;
-DROP TABLE IF EXISTS `organizations`;
-DROP TABLE IF EXISTS `workspace_members`;
-DROP TABLE IF EXISTS `users`;
-DROP TABLE IF EXISTS `workspaces`;
 
 CREATE TABLE `workspaces` (
   `id` TEXT PRIMARY KEY,
@@ -48,8 +34,8 @@ CREATE TABLE `workspace_members` (
   `role` TEXT NOT NULL DEFAULT 'sales',
   `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE (`workspace_id`, `user_id`),
-  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE CASCADE,
-  FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
+  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE RESTRICT,
+  FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT
 );
 
 CREATE TABLE `organizations` (
@@ -71,9 +57,9 @@ CREATE TABLE `organizations` (
   `updated_by` TEXT,
   `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TEXT,
-  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE CASCADE,
-  FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON DELETE SET NULL,
-  FOREIGN KEY (`updated_by`) REFERENCES `users`(`id`) ON DELETE SET NULL
+  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE RESTRICT,
+  FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON DELETE RESTRICT,
+  FOREIGN KEY (`updated_by`) REFERENCES `users`(`id`) ON DELETE RESTRICT
 );
 
 CREATE TABLE `contacts` (
@@ -95,11 +81,11 @@ CREATE TABLE `contacts` (
   `updated_by` TEXT,
   `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TEXT,
-  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE CASCADE,
+  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE RESTRICT,
   FOREIGN KEY (`organization_id`) REFERENCES `organizations`(`id`) ON DELETE SET NULL,
-  FOREIGN KEY (`owner_id`) REFERENCES `users`(`id`) ON DELETE SET NULL,
-  FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON DELETE SET NULL,
-  FOREIGN KEY (`updated_by`) REFERENCES `users`(`id`) ON DELETE SET NULL
+  FOREIGN KEY (`owner_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT,
+  FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON DELETE RESTRICT,
+  FOREIGN KEY (`updated_by`) REFERENCES `users`(`id`) ON DELETE RESTRICT
 );
 
 CREATE TABLE `pipeline_stages` (
@@ -115,7 +101,7 @@ CREATE TABLE `pipeline_stages` (
   `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TEXT,
   UNIQUE (`workspace_id`, `slug`),
-  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE CASCADE
+  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE RESTRICT
 );
 
 CREATE TABLE `leads` (
@@ -143,13 +129,13 @@ CREATE TABLE `leads` (
   `updated_by` TEXT,
   `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TEXT,
-  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE CASCADE,
+  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE RESTRICT,
   FOREIGN KEY (`organization_id`) REFERENCES `organizations`(`id`) ON DELETE SET NULL,
   FOREIGN KEY (`contact_id`) REFERENCES `contacts`(`id`) ON DELETE SET NULL,
-  FOREIGN KEY (`owner_id`) REFERENCES `users`(`id`) ON DELETE SET NULL,
+  FOREIGN KEY (`owner_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT,
   FOREIGN KEY (`converted_deal_id`) REFERENCES `deals`(`id`) ON DELETE SET NULL,
-  FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON DELETE SET NULL,
-  FOREIGN KEY (`updated_by`) REFERENCES `users`(`id`) ON DELETE SET NULL
+  FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON DELETE RESTRICT,
+  FOREIGN KEY (`updated_by`) REFERENCES `users`(`id`) ON DELETE RESTRICT
 );
 
 CREATE TABLE `deals` (
@@ -172,14 +158,14 @@ CREATE TABLE `deals` (
   `updated_by` TEXT,
   `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TEXT,
-  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE CASCADE,
+  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE RESTRICT,
   FOREIGN KEY (`pipeline_stage_id`) REFERENCES `pipeline_stages`(`id`),
   FOREIGN KEY (`organization_id`) REFERENCES `organizations`(`id`) ON DELETE SET NULL,
   FOREIGN KEY (`contact_id`) REFERENCES `contacts`(`id`) ON DELETE SET NULL,
   FOREIGN KEY (`lead_id`) REFERENCES `leads`(`id`) ON DELETE SET NULL,
-  FOREIGN KEY (`owner_id`) REFERENCES `users`(`id`) ON DELETE SET NULL,
-  FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON DELETE SET NULL,
-  FOREIGN KEY (`updated_by`) REFERENCES `users`(`id`) ON DELETE SET NULL
+  FOREIGN KEY (`owner_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT,
+  FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON DELETE RESTRICT,
+  FOREIGN KEY (`updated_by`) REFERENCES `users`(`id`) ON DELETE RESTRICT
 );
 
 CREATE TABLE `activities` (
@@ -194,9 +180,9 @@ CREATE TABLE `activities` (
   `owner_id` TEXT,
   `created_by` TEXT,
   `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE CASCADE,
-  FOREIGN KEY (`owner_id`) REFERENCES `users`(`id`) ON DELETE SET NULL,
-  FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON DELETE SET NULL
+  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE RESTRICT,
+  FOREIGN KEY (`owner_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT,
+  FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON DELETE RESTRICT
 );
 
 CREATE TABLE `tasks` (
@@ -214,9 +200,9 @@ CREATE TABLE `tasks` (
   `created_by` TEXT,
   `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TEXT,
-  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE CASCADE,
-  FOREIGN KEY (`owner_id`) REFERENCES `users`(`id`) ON DELETE SET NULL,
-  FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON DELETE SET NULL
+  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE RESTRICT,
+  FOREIGN KEY (`owner_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT,
+  FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON DELETE RESTRICT
 );
 
 CREATE TABLE `notes` (
@@ -229,9 +215,9 @@ CREATE TABLE `notes` (
   `created_by` TEXT,
   `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TEXT,
-  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE CASCADE,
-  FOREIGN KEY (`owner_id`) REFERENCES `users`(`id`) ON DELETE SET NULL,
-  FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON DELETE SET NULL
+  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE RESTRICT,
+  FOREIGN KEY (`owner_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT,
+  FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON DELETE RESTRICT
 );
 
 CREATE TABLE `research_records` (
@@ -250,9 +236,9 @@ CREATE TABLE `research_records` (
   `created_by` TEXT,
   `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TEXT,
-  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE CASCADE,
-  FOREIGN KEY (`reviewer_id`) REFERENCES `users`(`id`) ON DELETE SET NULL,
-  FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON DELETE SET NULL
+  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE RESTRICT,
+  FOREIGN KEY (`reviewer_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT,
+  FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON DELETE RESTRICT
 );
 
 CREATE TABLE `duplicate_matches` (
@@ -268,8 +254,8 @@ CREATE TABLE `duplicate_matches` (
   `reviewed_by` TEXT,
   `reviewed_at` TEXT,
   `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE CASCADE,
-  FOREIGN KEY (`reviewed_by`) REFERENCES `users`(`id`) ON DELETE SET NULL
+  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE RESTRICT,
+  FOREIGN KEY (`reviewed_by`) REFERENCES `users`(`id`) ON DELETE RESTRICT
 );
 
 CREATE TABLE `audit_logs` (
@@ -283,8 +269,8 @@ CREATE TABLE `audit_logs` (
   `new_values` TEXT,
   `ip_address` TEXT,
   `created_at` TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE CASCADE,
-  FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE SET NULL
+  FOREIGN KEY (`workspace_id`) REFERENCES `workspaces`(`id`) ON DELETE RESTRICT,
+  FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE RESTRICT
 );
 
 CREATE TABLE `vendre_migrations` (

@@ -64,7 +64,7 @@ abstract class IntegrationTestCase extends TestCase
     private function executeMulti(string $sql): void
     {
         foreach (array_map('trim', preg_split('/;\s*[\r\n]+/', $sql)) as $stmt) {
-            $stmt = preg_replace('/--.*/', '', $stmt);
+            $stmt = trim((string) preg_replace('/--.*/', '', $stmt));
             if ($stmt === '') {
                 continue;
             }
@@ -74,11 +74,8 @@ abstract class IntegrationTestCase extends TestCase
                 '',
                 $stmt
             );
-            try {
-                $this->db->execute($stmt);
-            } catch (\Throwable $e) {
-                // SQLite compatibility: ignore unsupported options.
-            }
+            // A schema error fails the run instead of being ignored.
+            $this->db->execute($stmt);
         }
     }
 
