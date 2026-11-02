@@ -50,7 +50,7 @@ final class DuplicateMergeTest extends IntegrationTestCase
         $this->db->execute('UPDATE `workspace_members` SET `role` = ? WHERE `workspace_id` = ? AND `user_id` = ?', [$role, $workspaceId, $this->userId]);
     }
 
-    protected function count(string $sql, array $params = []): int
+    protected function countRows(string $sql, array $params = []): int
     {
         $row = $this->db->queryFirst($sql, $params);
         return (int) ($row['c'] ?? -1);
@@ -58,7 +58,7 @@ final class DuplicateMergeTest extends IntegrationTestCase
 
     protected function exists(string $table, string $id): bool
     {
-        return $this->count('SELECT COUNT(*) AS c FROM `' . $table . '` WHERE `id` = ?', [$id]) === 1;
+        return $this->countRows('SELECT COUNT(*) AS c FROM `' . $table . '` WHERE `id` = ?', [$id]) === 1;
     }
 
     /** Leads, a deal, an activity, a task, a note and a research record that point at a contact. */
@@ -114,7 +114,7 @@ final class DuplicateMergeTest extends IntegrationTestCase
         $this->assertSame('ann@example.test', $this->column('contacts', 'email', $keep));
         $this->assertSame('from the second record', $this->column('contacts', 'notes', $keep));
         $this->assertSame('merged', $this->column('duplicate_matches', 'status', 'dm-1'));
-        $this->assertSame(1, $this->count("SELECT COUNT(*) AS c FROM `audit_logs` WHERE `action` = 'merge' AND `entity_id` = ?", [$keep]));
+        $this->assertSame(1, $this->countRows("SELECT COUNT(*) AS c FROM `audit_logs` WHERE `action` = 'merge' AND `entity_id` = ?", [$keep]));
     }
 
     public function testConflictingFieldsKeepTheSurvivorAndAreListed(): void
@@ -179,7 +179,7 @@ final class DuplicateMergeTest extends IntegrationTestCase
         $this->assertSame($drop, $this->relatedId('tasks', 'task-r'));
         $this->assertSame($drop, $this->relatedId('notes', 'note-r'));
         $this->assertSame($drop, $this->relatedId('research_records', 'res-r'));
-        $this->assertSame(0, $this->count("SELECT COUNT(*) AS c FROM `audit_logs` WHERE `action` = 'merge'"));
+        $this->assertSame(0, $this->countRows("SELECT COUNT(*) AS c FROM `audit_logs` WHERE `action` = 'merge'"));
 
         // The connection is usable afterwards and the same merge now works.
         $this->mergeService()->merge($this->workspaceId, 'contact', $keep, $drop, $this->userId);
@@ -243,8 +243,8 @@ final class DuplicateMergeTest extends IntegrationTestCase
 
         $this->assertTrue($this->exists('contacts', $keep));
         $this->assertSame($phone, $this->column('contacts', 'phone', $keep));
-        $this->assertSame(1, $this->count('SELECT COUNT(*) AS c FROM `contacts`'));
-        $this->assertSame(1, $this->count("SELECT COUNT(*) AS c FROM `audit_logs` WHERE `action` = 'merge'"));
+        $this->assertSame(1, $this->countRows('SELECT COUNT(*) AS c FROM `contacts`'));
+        $this->assertSame(1, $this->countRows("SELECT COUNT(*) AS c FROM `audit_logs` WHERE `action` = 'merge'"));
     }
 
     public function testMergingARecordWithItselfIsRefused(): void
@@ -281,7 +281,7 @@ final class DuplicateMergeTest extends IntegrationTestCase
                 $this->assertSame($drop, $this->column('leads', 'contact_id', 'lead-p'), $role);
             }
         }
-        $this->assertSame(0, $this->count("SELECT COUNT(*) AS c FROM `audit_logs` WHERE `action` = 'merge'"));
+        $this->assertSame(0, $this->countRows("SELECT COUNT(*) AS c FROM `audit_logs` WHERE `action` = 'merge'"));
 
         $this->setRole($this->workspaceId, 'view_only');
         $this->assertIsArray($this->mergeService()->candidates($this->workspaceId, 'contact', $this->userId), 'View Only can still read');
