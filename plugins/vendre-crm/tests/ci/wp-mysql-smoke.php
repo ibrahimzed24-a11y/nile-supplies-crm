@@ -19,6 +19,8 @@ use Vendre\Crm\Infrastructure\Persistence\Repositories\OrganizationRepository;
 use Vendre\Crm\Infrastructure\WordPress\WpDatabase;
 use Vendre\Crm\Infrastructure\WordPress\WpMigrationRunner;
 use Vendre\Crm\Infrastructure\WordPress\WpPermissionRepository;
+use Vendre\Crm\Domain\Entities\ResearchRecord;
+use Vendre\Crm\Infrastructure\Persistence\Repositories\ResearchRecordRepository;
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
@@ -184,6 +186,34 @@ try {
 } catch (Throwable $e) {
     echo 'organization dependents error: ' . $e->getMessage() . PHP_EOL;
     $check('organization dependents smoke', false);
+}
+
+// Research: the linked record must be in the workspace and the reviewer an active member.
+try {
+    $research = new ResearchRecordRepository($db);
+    $pdo->exec("INSERT INTO wp_vendre_contacts (id, workspace_id, first_name, last_name, created_by) VALUES ('ct-res-a', 'ws-a', 'Res', 'A', '7'), ('ct-res-b', 'ws-b', 'Res', 'B', '7')");
+    $newResearch = static fn (string $ws, string $type, string $related, ?string $reviewer): ResearchRecord => new ResearchRecord(null, $ws, $type, $related, 'Company website', null, null, null, 'researched', null, $reviewer, null, '7', $now);
+    $refused = static function (callable $fn, string $class): bool {
+        try {
+            $fn();
+            return false;
+        } catch (Throwable $e) {
+            return $e instanceof $class;
+        }
+    };
+    $check('research: contact from another workspace refused', $refused(fn () => $research->save($newResearch('ws-a', 'contact', 'ct-res-b', null)), CrossWorkspaceAccessException::class));
+    $check('research: missing related record refused', $refused(fn () => $research->save($newResearch('ws-a', 'contact', 'no-such-contact', null)), CrossWorkspaceAccessException::class));
+    $check('research: unknown related type refused', $refused(fn () => $research->save($newResearch('ws-a', 'workspace', 'ws-a', null)), InvalidRelationshipException::class));
+    $check('research: reviewer who is not a member refused', $refused(fn () => $research->save($newResearch('ws-b', 'contact', 'ct-res-b', '7')), InvalidRelationshipException::class));
+    $check('research: nothing written by refused saves', (int) $pdo->query('SELECT COUNT(*) FROM wp_vendre_research_records')->fetchColumn() === 0);
+    $savedId = $research->save($newResearch('ws-a', 'contact', 'ct-res-a', '7'));
+    $check('research: own contact with member reviewer saved', $research->findInWorkspace('ws-a', $savedId) !== null);
+    $check('research: not visible from another workspace', $research->findInWorkspace('ws-b', $savedId) === null);
+    $check('research: deleted in its own workspace', $research->deleteInWorkspace('ws-a', $savedId) === true);
+    $pdo->exec("DELETE FROM wp_vendre_contacts WHERE id IN ('ct-res-a', 'ct-res-b')");
+} catch (Throwable $e) {
+    echo 'research error: ' . $e->getMessage() . PHP_EOL;
+    $check('research smoke', false);
 }
 
 // Leads: linked organization and contact must be in the workspace and fit together.
