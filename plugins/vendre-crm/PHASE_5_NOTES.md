@@ -101,5 +101,18 @@
 - `vendre-crm.php`: "Activities" submenu (cap `vendre_read`) and the `admin_post_vendre_activity` handler, same checks as the other screens.
 - Tests: `tests/Integration/ActivitiesAdminPageTest.php` (15 tests: escaping and workspace-only list, view_only, non-member, own contact and deal accepted with acting user as owner/author, foreign related record refused at the screen and at the service, missing record refused, posted owner/author ignored, unknown related type, invalid type/date/length, forged nonce, delete nonce used for create, sales cannot delete, foreign activity not deletable, admin delete, unknown operation).
 
+## Batch 7: Research screen
+- Security fix in `src/Infrastructure/Persistence/Repositories/ResearchRecordRepository.php` and `src/Application/Services/ResearchService.php`.
+  - Before: a research record could point (`related_type`/`related_id`) at a record of another workspace or at nothing, the reviewer could be any user id, and a posted `created_by` was stored as given.
+  - After: the repository refuses on save, for any caller, an unknown `related_type` (`InvalidRelationshipException`), a `related_id` that is not an organization, contact, lead or deal of the same workspace (`CrossWorkspaceAccessException`), and a reviewer who is not an active member of the workspace (`InvalidRelationshipException`). The service drops posted `created_by`, `updated_by` and `workspace_id`; the author is the acting user. Dates must be real `YYYY-MM-DD`, confidence 0 to 100, the reference URL http(s) only.
+- `src/Presentation/Admin/ResearchPage.php`: list (25 per page), add and delete on AdminGuard, same pattern as Activities.
+  - Create needs `create` (nonce `vendre_research_create`), delete needs `delete` (nonce `vendre_research_delete`); sales can add but not delete, view_only only reads.
+  - The linked-record select lists only the session workspace's organizations, contacts, leads and deals; a foreign or unknown record gives `invalid_related` and nothing is written.
+  - Source is required (up to 255); status is researched, partially_verified or verified; evidence up to 2000; the reference link is printed only for http(s) URLs, with `rel="noopener noreferrer nofollow"`. The screen sets no reviewer (only the service accepts one, and only a member).
+- `vendre-crm.php`: "Research" submenu (cap `vendre_read`) and the `admin_post_vendre_research` handler, same checks as the other screens.
+- Tests: `tests/Integration/ResearchAdminPageTest.php` (15 tests: escaping, http(s)-only links and workspace-only list, view_only, non-member, own contact accepted with the acting user as author and posted author/reviewer/workspace ignored, foreign related record refused at the screen and at the service, missing record refused, non-member reviewer refused, unknown related type, invalid URL/date/confidence/status/length, forged nonce, delete nonce used for create, sales cannot delete, foreign record not deletable, admin delete, unknown operation).
+- MySQL smoke (`tests/ci/wp-mysql-smoke.php`): on real MySQL a contact of another workspace, a missing record, an unknown type and a non-member reviewer are refused, nothing is written, and the saved record is not visible from the other workspace.
+- Tasks: the Tasks work in `2240182` (TaskService) and `f2b7951` (TaskServiceSecurityTest) belongs to another agent and was left untouched. Research does not depend on it.
+
 ## Not yet done (next batches)
-Screens for Tasks, Research, Duplicates, Search, CSV import and Reports, each built on AdminGuard in the same pattern.
+Screens for Duplicates, Search, CSV import and Reports, each built on AdminGuard in the same pattern. The Tasks screen is in progress with another agent.
