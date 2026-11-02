@@ -20,4 +20,7 @@ interface LeadRepositoryInterface extends CrudRepositoryInterface
     public function search(string $workspaceId, string $term, int $page = 1, int $perPage = 25): array;
 
     public function findByOwner(string $workspaceId, string $ownerId, int $page = 1, int $perPage = 25): array;
+
+    /** True when $userId is a member of $workspaceId and the workspace is active. */
+    public function isActiveMember(string $workspaceId, string $userId): bool;
 }
