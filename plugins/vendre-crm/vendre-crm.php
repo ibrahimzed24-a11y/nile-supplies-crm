@@ -88,6 +88,17 @@ add_action('admin_menu', static function (): void {
     add_menu_page('VENDRE CRM', 'VENDRE CRM', 'vendre_read', 'vendre-crm', 'vendre_crm_render_home', 'dashicons-groups', 26);
 });
 
+add_action('admin_enqueue_scripts', static function (string $hook): void {
+    if (str_contains($hook, 'vendre-crm')) {
+        wp_enqueue_style(
+            'vendre-crm-admin',
+            plugin_dir_url(__FILE__) . 'public/assets/css/admin.css',
+            [],
+            '0.1.0'
+        );
+    }
+});
+
 add_action('admin_post_vendre_switch_workspace', static function (): void {
     check_admin_referer('vendre_switch_workspace', '_vendre_nonce');
     if (!current_user_can('vendre_read')) {
