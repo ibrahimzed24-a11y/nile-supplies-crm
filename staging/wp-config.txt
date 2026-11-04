@@ -36,8 +36,12 @@ if (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') {
     $_SERVER['HTTPS'] = 'on';
 }
 $host = $_SERVER['HTTP_HOST'] ?? 'vendre.nilesupplies.com';
+if (str_contains($host, '42web.io')) {
+    $host = 'vendre.nilesupplies.com';
+}
 define('WP_HOME', 'https://' . $host);
 define('WP_SITEURL', 'https://' . $host);
+define('COOKIE_DOMAIN', $host);
 
 $table_prefix = 'wp_';
 define('WP_ENVIRONMENT_TYPE', 'staging');
