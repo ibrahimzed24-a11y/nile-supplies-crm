@@ -84,6 +84,56 @@ register_activation_hook(__FILE__, static function (): void {
 // Deactivation keeps every table, role and option.
 register_deactivation_hook(__FILE__, static function (): void {});
 
+// --- Canonical Domain Normalization (vendre.nilesupplies.com) ---
+add_action('init', static function (): void {
+    if (isset($_SERVER['HTTP_HOST']) && str_contains($_SERVER['HTTP_HOST'], 'vendrestg7007.42web.io')) {
+        $requestUri = $_SERVER['REQUEST_URI'] ?? '/';
+        wp_safe_redirect('https://vendre.nilesupplies.com' . $requestUri, 301);
+        exit;
+    }
+}, 1);
+
+add_filter('pre_option_siteurl', static fn(): string => 'https://vendre.nilesupplies.com');
+add_filter('pre_option_home', static fn(): string => 'https://vendre.nilesupplies.com');
+
+$vendreNormalizeUrl = static function (string $url): string {
+    return str_replace('vendrestg7007.42web.io', 'vendre.nilesupplies.com', $url);
+};
+add_filter('site_url', $vendreNormalizeUrl, 99);
+add_filter('home_url', $vendreNormalizeUrl, 99);
+add_filter('admin_url', $vendreNormalizeUrl, 99);
+add_filter('login_url', $vendreNormalizeUrl, 99);
+add_filter('wp_redirect', $vendreNormalizeUrl, 99);
+
+// --- CRM Routing & Access Control ---
+add_action('template_redirect', static function (): void {
+    $crmAdminUrl = admin_url('admin.php?page=vendre-crm');
+
+    // 1. Unauthenticated visitors are sent to WordPress login with redirect_to pointing to VENDRE CRM
+    if (!is_user_logged_in()) {
+        $loginUrl = wp_login_url($crmAdminUrl);
+        wp_safe_redirect($loginUrl);
+        exit;
+    }
+
+    // 2. Authenticated users landing on the public front page or home are routed straight to VENDRE CRM
+    $requestUri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
+    if (is_front_page() || is_home() || $requestUri === '/' || $requestUri === '') {
+        wp_safe_redirect($crmAdminUrl);
+        exit;
+    }
+}, 1);
+
+// Post-login redirect directly to VENDRE CRM
+add_filter('login_redirect', static function (string $redirectTo, string $requested, mixed $user): string {
+    if ($user instanceof \WP_User) {
+        if (user_can($user, 'vendre_read') || user_can($user, 'manage_options') || current_user_can('read')) {
+            return admin_url('admin.php?page=vendre-crm');
+        }
+    }
+    return $redirectTo;
+}, 10, 3);
+
 add_action('admin_menu', static function (): void {
     add_menu_page('VENDRE CRM', 'VENDRE CRM', 'vendre_read', 'vendre-crm', 'vendre_crm_render_home', 'dashicons-groups', 26);
 });
