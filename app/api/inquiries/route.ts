@@ -21,6 +21,21 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
+const FEE_MODELS = ["commission", "fixed_fee", "margin"];
+// Intake sources that are handled by hand: the agent/introducer model has Ibrahim review the request first,
+// so no automatic supplier RFQ is emailed for them.
+const MANUAL_SOURCES = ["sourcing-request"];
+
+// Additive, idempotent columns for the agent/introducer model (also in db/migrations/013_agent_model.sql).
+let agentColumnsReady = false;
+async function ensureAgentColumns() {
+  if (agentColumnsReady) return;
+  await query("ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS source TEXT");
+  await query("ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS fee_model TEXT");
+  await query("ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS intake JSONB");
+  agentColumnsReady = true;
+}
+
 const STATUSES = ["new", "awaiting_supplier_pricing", "quoting", "quoted", "Marked Up & Ready", "won", "lost", "closed"];
 const MAX_FILES = 5;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -209,7 +224,35 @@ export async function POST(request: Request) {
     actor,
   ]);
 
-  const rfq = await dispatchSupplierRfq(inquiry.id);
+  const source = s(fields.source, 40);
+  const feeInput = s(fields.fee_model, 30);
+  const feeModel = FEE_MODELS.includes(feeInput) ? feeInput : null;
+  const manual = website && MANUAL_SOURCES.includes(source);
+  if (source || feeModel) {
+    try {
+      await ensureAgentColumns();
+      const intake: Record<string, string> = {};
+      for (const k of ["country", "product", "quantity", "port", "terms", "packing", "date", "channel"]) {
+        const v = s(fields[k], 200);
+        if (v) intake[k] = v;
+      }
+      await query("UPDATE inquiries SET source = $2, fee_model = $3, intake = $4 WHERE id = $1", [
+        inquiry.id,
+        source || null,
+        feeModel,
+        Object.keys(intake).length ? JSON.stringify(intake) : null,
+      ]);
+      await query("INSERT INTO activities (entity_type, entity_id, note, created_by) VALUES ('inquiry', $1, $2, $3)", [
+        inquiry.id,
+        `Source: ${source || "n/a"}. Fee model: ${feeModel ?? "not chosen yet"}.${manual ? " Supplier RFQ not sent automatically; review and introduce suppliers manually." : ""}`,
+        actor,
+      ]);
+    } catch (err) {
+      console.error("inquiries api: could not save source/fee model", err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  const rfq = manual ? { status: inquiry.status, result: "skipped_manual_review" } : await dispatchSupplierRfq(inquiry.id);
 
   return NextResponse.json(
     {
