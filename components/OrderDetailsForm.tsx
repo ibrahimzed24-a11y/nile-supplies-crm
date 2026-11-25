@@ -52,7 +52,7 @@ export async function OrderDetailsForm({ orderId, sp }: { orderId: string; sp: R
           </select>
         </label>
         <label className="text-sm">
-          <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-stone-500">ETA (arrival in the Maldives)</span>
+          <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-stone-500">ETA (arrival at destination port)</span>
           <input type="date" name="eta" defaultValue={dateOnly(o.eta)} className={input} />
         </label>
         <div className="flex flex-wrap items-center gap-3 sm:col-span-2">

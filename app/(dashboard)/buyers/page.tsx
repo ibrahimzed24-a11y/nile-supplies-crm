@@ -105,7 +105,7 @@ export default async function BuyersPage({ searchParams }: { searchParams: Promi
     <div className="space-y-6">
       <PageHeader
         title="Buyers"
-        description="Maldives resorts and their contacts. Each row is one contact; group by company to see accounts."
+        description="Importers, resorts and their contacts across all markets. Each row is one contact; group by company to see accounts."
         actions={<ButtonLink href="/buyers/new">Add buyer</ButtonLink>}
       />
       <AlertBar count={p ? p.lapsed : null} text={ALERT_TEXT.buyers(p?.lapsed ?? 0)} href="/buyers?activity=lapsed&live=1" error={pulse.error} />
