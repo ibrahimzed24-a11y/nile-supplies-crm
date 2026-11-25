@@ -55,8 +55,26 @@ export function firstName(name: string | null) {
   return n.replace(/^(mr|mrs|ms|dr)\.?\s+/i, "").split(/\s+/)[0];
 }
 
+// Resend free plan: 100 emails per UTC day and 3,000 per month, counting emails sent AND received. Keep a reserve for
+// replies, system emails and quotes; override with OUTREACH_DAILY_CAP (max outreach sends per UTC day) if the plan changes.
+export async function outreachAllowance() {
+  const day = Number(cleanEnv(process.env.OUTREACH_DAILY_CAP)) || 70;
+  const rows = await query<{ sent_day: number; recv_day: number; used_month: number }>(
+    "SELECT (SELECT count(*)::int FROM email_dispatches WHERE status IN ('sent','pending') AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS sent_day, " +
+      "(SELECT count(*)::int FROM inbound_emails WHERE received_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS recv_day, " +
+      "((SELECT count(*)::int FROM email_dispatches WHERE status IN ('sent','pending') AND created_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') + " +
+      "(SELECT count(*)::int FROM inbound_emails WHERE received_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')) AS used_month",
+  );
+  const r = rows[0];
+  const byDay = Math.min(day - r.sent_day, 100 - 15 - r.sent_day - r.recv_day);
+  const byMonth = 3000 - 150 - r.used_month;
+  return { allowed: Math.max(0, Math.min(byDay, byMonth)), sent_today: r.sent_day, received_today: r.recv_day, used_this_month: r.used_month, daily_limit: 100, monthly_limit: 3000 };
+}
+
 export async function sendBatch(input: BatchInput) {
   await ensureOutreachSchema();
+  const quota = await outreachAllowance();
+  let budget = quota.allowed;
   const key = cleanEnv(process.env.RESEND_API_KEY);
   const rows = await query<Buyer>(
     "SELECT id::text, company_name, contact_name, email, is_test, duplicate_of::text, email_status, outreach_status FROM buyers WHERE id = ANY($1::bigint[])",
@@ -80,7 +98,9 @@ export async function sendBatch(input: BatchInput) {
     const text = fill(input.text, vars) + `\n\nIf you would rather not hear from us, just reply STOP and we will not email you again.\n\nNile Supplies | ${OPS_EMAIL}`;
     const html = (input.html ? fill(input.html, vars) : textToHtml(fill(input.text, vars))) +
       `\n<div style="font-family:Arial,sans-serif;font-size:12px;line-height:1.6;color:#6b6b6b"><p style="margin:0 0 8px">If you would rather not hear from us, just reply STOP and we will not email you again.</p><p style="margin:0">Nile Supplies | ${OPS_EMAIL}</p></div>`;
-    if (!input.execute) { results.push({ crm_id: id, result: "would_send", detail: email }); continue; }
+    if (budget <= 0) { results.push({ crm_id: id, result: "deferred", detail: "daily/monthly Resend free-plan cap; resend this id after 00:00 UTC" }); continue; }
+    if (!input.execute) { budget--; results.push({ crm_id: id, result: "would_send", detail: email }); continue; }
+    budget--;
     if (!resend) { results.push({ crm_id: id, result: "error", detail: "RESEND_API_KEY is not set" }); continue; }
     const idem = "buyer_outreach:" + createHash("sha256").update(["campaign", input.campaign, id].join("\n")).digest("hex").slice(0, 40);
     const claimed = await query<{ id: string }>(
@@ -118,7 +138,7 @@ export async function sendBatch(input: BatchInput) {
     await new Promise((r) => setTimeout(r, 600));
   }
   const count = (s: string) => results.filter((r) => r.result === s).length;
-  return { dry_run: !input.execute, requested: input.ids.length, sent: count("sent"), would_send: count("would_send"), suppressed: count("suppressed"), skipped: count("skipped"), failed: count("error") + count("failed"), results };
+  return { quota, deferred: count("deferred"), dry_run: !input.execute, requested: input.ids.length, sent: count("sent"), would_send: count("would_send"), suppressed: count("suppressed"), skipped: count("skipped"), failed: count("error") + count("failed"), results };
 }
 
 // Called from the inbound webhook for mail that is a reply from a buyer. Returns null when the sender is not a buyer.
