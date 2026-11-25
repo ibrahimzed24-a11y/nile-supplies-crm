@@ -53,7 +53,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
       <div className="min-w-0 flex-1">
         <header className="flex items-center justify-between gap-4 border-b border-stone-200 bg-white px-6 py-3">
           <p className="truncate text-sm text-stone-500">
-            Signed in as <span className="font-medium text-stone-800">{user.email}</span>
+            Signed in<span className="hidden sm:inline"> as <span className="font-medium text-stone-800">{user.email}</span></span>
           </p>
           <form action={logout}>
             <button

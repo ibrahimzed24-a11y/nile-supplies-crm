@@ -96,7 +96,12 @@ export function BuyerForm({ action, buyer, submitLabel }: { action: (formData: F
       </label>
       <label className="text-sm">
         <span className={label}>Country</span>
-        <input name="country" maxLength={80} defaultValue={buyer.country ?? "Maldives"} className={input} />
+        <input name="country" list="buyer-countries" required placeholder="Country" maxLength={80} defaultValue={buyer.country ?? ""} className={input} />
+        <datalist id="buyer-countries">
+          {["Saudi Arabia", "United Arab Emirates", "Kuwait", "Qatar", "Oman", "Bahrain", "Jordan", "Syria", "Libya", "Sudan", "Maldives"].map((c) => (
+            <option key={c} value={c} />
+          ))}
+        </datalist>
       </label>
       <label className="text-sm">
         <span className={label}>Lifecycle status</span>

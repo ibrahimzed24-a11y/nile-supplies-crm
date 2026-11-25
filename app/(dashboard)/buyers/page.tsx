@@ -55,6 +55,10 @@ export default async function BuyersPage({ searchParams }: { searchParams: Promi
   const activityParam = param(sp, "activity", 20);
   const activity = ACTIVITY[activityParam] ? activityParam : "";
   const live = param(sp, "live", 2) === "1" ? "1" : "";
+  const countryRows = await safeQuery<{ country: string }>("SELECT DISTINCT country FROM buyers WHERE country IS NOT NULL AND btrim(country) <> '' ORDER BY country LIMIT 100");
+  const countries = countryRows.rows.map((r) => r.country);
+  const countryParam = param(sp, "country", 80);
+  const country = countries.includes(countryParam) ? countryParam : "";
 
   const where: string[] = [];
   const values: unknown[] = [];
@@ -70,6 +74,10 @@ export default async function BuyersPage({ searchParams }: { searchParams: Promi
   if (type) {
     values.push(type);
     where.push(`b.property_type = $${values.length}`);
+  }
+  if (country) {
+    values.push(country);
+    where.push(`b.country = $${values.length}`);
   }
   if (outreach === "none") {
     where.push("b.outreach_status IS NULL");
@@ -160,6 +168,7 @@ export default async function BuyersPage({ searchParams }: { searchParams: Promi
           selects={[
             { name: "status", label: "Status", value: status, options: BUYER_STATUSES.map((s) => ({ value: s, label: BUYER_STATUS_LABELS[s] })) },
             { name: "type", label: "Buyer type", value: type, options: BUYER_TYPES.map((t) => ({ value: t, label: t })) },
+            { name: "country", label: "Country", value: country, options: countries.map((c) => ({ value: c, label: c })) },
             {
               name: "outreach",
               label: "Outreach",

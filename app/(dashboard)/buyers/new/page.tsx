@@ -19,7 +19,7 @@ export default async function NewBuyerPage({ searchParams }: { searchParams: Pro
       <PageHeader title="Add buyer" description="One record per contact. Use the same company name for colleagues at the same resort." />
       <FormError code={param(sp, "error", 20)} messages={BUYER_ERRORS} />
       <div className="rounded-xl border border-stone-200 bg-white p-5 shadow-sm">
-        <BuyerForm action={saveBuyer} buyer={{ status: "prospect", country: "Maldives" }} submitLabel="Create buyer" />
+        <BuyerForm action={saveBuyer} buyer={{ status: "prospect" }} submitLabel="Create buyer" />
       </div>
     </div>
   );

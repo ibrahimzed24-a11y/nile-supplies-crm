@@ -163,6 +163,14 @@ export default async function InquiryPage({
   const inquiry = rows[0];
   if (!inquiry) notFound();
 
+  // Agent/introducer model fields (added by the website intake); the columns may not exist yet, so a failure is ignored.
+  const agent = await safeQuery<{ source: string | null; fee_model: string | null; intake: Record<string, string> | null }>(
+    "SELECT source, fee_model, intake FROM inquiries WHERE id = $1",
+    [id],
+  );
+  const agentInfo = agent.error ? null : agent.rows[0] ?? null;
+  const FEE_LABELS: Record<string, string> = { commission: "Commission on the order", fixed_fee: "Fixed sourcing fee", margin: "Margin (buy and resell)" };
+
   const [attachments, quotes, rfq] = await Promise.all([
     safeQuery<AttachmentRow>(
       `SELECT ${ATTACHMENT_COLUMNS} FROM attachments WHERE entity_type = 'inquiry' AND entity_id = $1 ORDER BY created_at DESC`,
@@ -277,6 +285,18 @@ export default async function InquiryPage({
           </dl>
         </Card>
       </div>
+
+      {agentInfo && (agentInfo.source || agentInfo.fee_model) ? (
+        <Card title="Source and fee model">
+          <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Field label="Source" value={agentInfo.source === "sourcing-request" ? "Website sourcing request" : agentInfo.source ?? ""} />
+            <Field label="Fee model" value={agentInfo.fee_model ? FEE_LABELS[agentInfo.fee_model] ?? agentInfo.fee_model : "Not chosen yet"} />
+            {Object.entries(agentInfo.intake ?? {}).map(([k, v]) => (
+              <Field key={k} label={k.charAt(0).toUpperCase() + k.slice(1)} value={String(v)} />
+            ))}
+          </dl>
+        </Card>
+      ) : null}
 
       <Card title="Items requested">
         {parsed.message ? (
