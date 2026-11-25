@@ -1,3 +1,4 @@
+import { recordBuyerReply } from "@/lib/buyer-outreach";
 import { Resend } from "resend";
 import { query } from "@/lib/db";
 import { OPS_EMAIL, businessFrom, claimDispatch, escapeHtml, finishDispatch, type SendResult } from "@/lib/email";
@@ -477,7 +478,10 @@ async function handle(resend: Resend, emailId: string): Promise<Result> {
   const email = got.data;
   // Only mail received at the business mailbox is processed.
   const recipients = [email.to, email.cc].flat().map((r) => senderParts(String(r ?? "")).address);
-  if (!recipients.includes(OPS_EMAIL)) return { status: "held", detail: `Not addressed to ${OPS_EMAIL}; not processed.` };
+  if (!recipients.includes(OPS_EMAIL)) {
+    const rep = await recordBuyerReply(email, emailId);
+    return rep ? { status: "held", detail: `Buyer reply logged${rep.isStop ? " (stop request)" : ""}.` } : { status: "held", detail: `Not addressed to ${OPS_EMAIL}; not processed.` };
+  }
   const listed = (await resend.emails.receiving.attachments.list({ emailId })) as unknown as {
     data: { data?: InboundAttachment[] } | null;
     error: { message?: string } | null;
@@ -500,7 +504,10 @@ async function handle(resend: Resend, emailId: string): Promise<Result> {
     const refs = [...new Set((fullText.match(REFERENCE) ?? []).map((r) => r.toUpperCase()))];
     if (refs.length === 1) inquiry = await byReference(refs[0]);
   }
-  if (!inquiry) return { status: "held", detail: "No inquiry reference or In-Reply-To match; not processed." };
+  if (!inquiry) {
+    const rep = await recordBuyerReply(email, emailId);
+    return { status: "held", detail: rep ? `Buyer reply logged${rep.isStop ? " (stop request)" : ""}.` : "No inquiry reference or In-Reply-To match; not processed." };
+  }
   const inquiryId = inquiry.id;
   const base = { inquiryId, matchedBy };
   const hold = async (why: string): Promise<Result> => {

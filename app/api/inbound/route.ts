@@ -1,12 +1,13 @@
 import { Resend } from "resend";
 import { cleanEnv } from "@/lib/email";
+import { markEmailStatus } from "@/lib/buyer-outreach";
 import { processInboundEmail } from "@/lib/inbound";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-type WebhookEvent = { type?: string; data?: { email_id?: unknown } };
+type WebhookEvent = { type?: string; data?: { email_id?: unknown; to?: unknown } };
 
 const reply = (status: number, body: Record<string, unknown>) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -35,6 +36,12 @@ export async function POST(request: Request) {
     return reply(401, { ok: false, error: "Invalid webhook signature." });
   }
 
+  if (event?.type === "email.bounced" || event?.type === "email.complained") {
+    const to = Array.isArray(event.data?.to) ? (event.data?.to as unknown[]) : [];
+    let n = 0;
+    for (const t of to) n += await markEmailStatus(String(t).match(/<([^>]+)>/)?.[1] ?? String(t), event.type === "email.bounced" ? "bounced" : "complained", `Resend event ${event.type}`);
+    return reply(200, { ok: true, marked: n });
+  }
   if (event?.type !== "email.received") return reply(200, { ok: true, ignored: String(event?.type ?? "unknown") });
   const emailId = typeof event.data?.email_id === "string" ? event.data.email_id.trim() : "";
   if (!/^[0-9a-zA-Z_-]{8,64}$/.test(emailId)) return reply(400, { ok: false, error: "Missing email_id." });
