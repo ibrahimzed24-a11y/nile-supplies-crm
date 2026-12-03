@@ -27,12 +27,12 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const photos = p.photos ? JSON.parse(p.photos) : [];
   const field = (name: string, label: string, val?: string) => (
     <label className="block text-sm">{label}
-      <input name={name} defaultValue={val || ""} className="mt-1 w-full rounded-md border border-stone-300 px-2 py-1.5" />
+      <input name={name} defaultValue={val || ""} className="mt-1 w-full rounded-xl border border-stone-300 bg-white px-3 py-2" />
     </label>
   );
   return (
-    <div className="p-4 md:p-6">
-      <h1 className="mb-4 text-xl font-semibold text-nile-900">Edit listing</h1>
+    <div>
+      <h1 className="mb-4 font-display text-2xl font-extrabold text-nile-900">Edit listing</h1>
       {photos[0] && <img src={fileUrl(photos[0])} alt="" className="mb-4 max-h-48 rounded-lg object-cover" />}
       <form action={save} className="max-w-lg space-y-3">
         <input type="hidden" name="id" value={p.id} />
@@ -48,7 +48,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           {field("port", "Port", p.port)}
           {field("price_basis", "Basis", p.price_basis)}
         </div>
-        <button className="rounded-md bg-nile-700 px-4 py-2 text-sm text-white">Save</button>
+        <button className="rounded-xl bg-nile-700 px-5 py-2.5 text-sm font-semibold text-white">Save</button>
       </form>
     </div>
   );

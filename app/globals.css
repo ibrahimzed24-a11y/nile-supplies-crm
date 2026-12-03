@@ -1,13 +1,15 @@
 @import "tailwindcss";
 
 @theme {
-  --color-nile-950: #0f2e1b;
-  --color-nile-900: #143d24;
-  --color-nile-700: #1f5a35;
+  --color-nile-950: #0a321c;
+  --color-nile-900: #0F4A2A;
+  --color-nile-700: #17653a;
   --color-nile-100: #e3ece4;
   --color-nile-50: #f3f6f2;
   --color-sand: #f7f3ea;
   --color-gold: #c9a24a;
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-jakarta), var(--font-inter), sans-serif;
+  --color-accent: #C2410C;
   --font-serif: var(--font-playfair), Georgia, serif;
 }

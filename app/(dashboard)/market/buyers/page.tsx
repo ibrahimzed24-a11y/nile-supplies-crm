@@ -1,27 +1,38 @@
-/* eslint-disable @typescript-eslint/no-explicit-any, @next/next/no-img-element */
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { requireUser } from "@/auth";
 import { market, fmtDate } from "@/lib/market";
+import { Avatar, Card, Chip, Empty, FilterBar, NameOrMuted, PageHead, matches } from "@/components/mk/ui";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Market buyers" };
+export const metadata = { title: "Buyers" };
 
-export default async function Page() {
+export default async function Page({ searchParams }: { searchParams: Promise<{ q?: string; status?: string }> }) {
   await requireUser();
+  const { q, status } = await searchParams;
   const { buyers } = await market.buyers();
+  const rows = buyers.filter((b: any) => (!status || (b.subscription_status || "none") === status) && matches(q, b.company, b.email, b.country, b.city));
   return (
-    <div className="p-4 md:p-6">
-      <h1 className="mb-4 text-xl font-semibold text-nile-900">Marketplace buyers ({buyers.length})</h1>
+    <div>
+      <PageHead title="Buyers" sub={`${buyers.length} in total`} />
+      <FilterBar action="/market/buyers" q={q} status={status} statuses={["active", "none", "past_due", "cancelled"]} placeholder="Search company, email or country" />
       <div className="space-y-3">
-        {buyers.map((b) => (
-          <div key={b.id} className="rounded-lg border border-stone-200 bg-white p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-medium text-nile-700">{b.company || b.email}</span>
-              <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${b.subscription_status === "active" ? "bg-green-100 text-green-800" : "bg-stone-200 text-stone-600"}`}>sub: {b.subscription_status || "none"}</span>
+        {rows.map((b: any) => (
+          <Card key={b.id}>
+            <div className="flex items-start gap-3">
+              <Avatar label={b.company || b.email} />
+              <div className="min-w-0 flex-1">
+                <p className="font-display text-base font-extrabold text-nile-900"><NameOrMuted name={b.company} empty="Company not set" /></p>
+                <p className="truncate text-sm text-stone-500">{b.email}</p>
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <Chip tone={b.subscription_status === "active" ? "green" : "grey"}>Subscription: {b.subscription_status || "none"}</Chip>
+                </div>
+                <p className="mt-2 text-sm text-stone-500">{[b.city, b.country].filter(Boolean).join(", ") || "Location not set"} · {b.request_count} requests · joined {fmtDate(b.created_at)}</p>
+              </div>
             </div>
-            <p className="mt-1 text-sm text-stone-500">{b.email} · {b.city || "—"}, {b.country || "—"} · {b.request_count} requests · joined {fmtDate(b.created_at)}</p>
-          </div>
+          </Card>
         ))}
-        {!buyers.length && <p className="text-sm text-stone-500">No buyers yet.</p>}
+        {!buyers.length && <Empty title="No buyers yet" hint="Buyers who register on the marketplace appear here." />}
+        {!!buyers.length && !rows.length && <Empty title="No match" hint="Nothing fits this search." href="/market/buyers" cta="Clear filter" />}
       </div>
     </div>
   );

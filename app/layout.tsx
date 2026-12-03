@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { Inter, Playfair_Display } from "next/font/google";
+import { Inter, Plus_Jakarta_Sans, Playfair_Display } from "next/font/google";
 import "./globals.css";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
+const jakarta = Plus_Jakarta_Sans({ subsets: ["latin"], weight: ["700", "800"], variable: "--font-jakarta" });
 const playfair = Playfair_Display({ subsets: ["latin"], variable: "--font-playfair" });
 
 export const metadata: Metadata = {
@@ -14,8 +15,8 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={[inter.variable, playfair.variable].join(" ")}>
-      <body className="min-h-screen bg-sand font-sans text-stone-800 antialiased">{children}</body>
+    <html lang="en" className={[inter.variable, playfair.variable, jakarta.variable].join(" ")}>
+      <body className="min-h-screen bg-[#F7F5F0] font-sans text-stone-800 antialiased">{children}</body>
     </html>
   );
 }

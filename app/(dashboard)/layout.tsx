@@ -1,17 +1,9 @@
 import type { ReactNode } from "react";
-import Link from "next/link";
 import { getRole, requireUser, signOut } from "@/auth";
+import Shell from "@/components/mk/Shell";
+import { getCounts } from "@/components/mk/Summary";
 
 export const dynamic = "force-dynamic";
-
-const NAV = [
-  { href: "/market/suppliers", label: "Mkt suppliers" },
-  { href: "/market/buyers", label: "Mkt buyers" },
-  { href: "/market/subscriptions", label: "Mkt subscriptions" },
-  { href: "/market/listings", label: "Mkt listings" },
-  { href: "/market/requests", label: "Mkt requests" },
-  { href: "/market/revenue", label: "Mkt revenue" },
-];
 
 async function logout() {
   "use server";
@@ -21,49 +13,20 @@ async function logout() {
 export default async function DashboardLayout({ children }: { children: ReactNode }) {
   const user = await requireUser();
   const role = await getRole(user.email);
-  const nav = role === "admin" ? [...NAV, { href: "/admin/users", label: "Users" }] : NAV;
-
+  const c = await getCounts();
+  const items = [
+    { href: "/market/suppliers", label: "Suppliers", icon: "suppliers", badge: c.pendingSuppliers },
+    { href: "/market/buyers", label: "Buyers", icon: "buyers" },
+    { href: "/market/subscriptions", label: "Subscriptions", icon: "subscriptions" },
+    { href: "/market/listings", label: "Listings", icon: "listings", badge: c.pendingListings },
+    { href: "/market/requests", label: "Requests", icon: "requests" },
+    { href: "/market/revenue", label: "Revenue", icon: "revenue" },
+    ...(role === "admin" ? [{ href: "/admin/users", label: "Users", icon: "users" }] : []),
+    { href: "/account", label: "Account", icon: "account" },
+  ];
   return (
-    <div className="min-h-screen md:flex">
-      <aside className="bg-nile-900 text-white md:w-60 md:shrink-0">
-        <div className="px-6 py-6">
-          <p className="font-serif text-xl">Nile Supplies</p>
-          <p className="text-xs uppercase tracking-[0.2em] text-gold">CRM</p>
-        </div>
-        <nav className="flex flex-wrap gap-1 px-3 pb-4 md:flex-col">
-          {nav.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              className="whitespace-nowrap rounded-md px-3 py-2 text-sm text-white/80 hover:bg-white/10 hover:text-white"
-            >
-              {item.label}
-            </Link>
-          ))}
-          <Link
-            href="/account"
-            className="rounded-md px-3 py-2 text-sm text-white/80 hover:bg-white/10 hover:text-white md:mt-auto"
-          >
-            Account
-          </Link>
-        </nav>
-      </aside>
-      <div className="min-w-0 flex-1">
-        <header className="flex items-center justify-between gap-4 border-b border-stone-200 bg-white px-6 py-3">
-          <p className="truncate text-sm text-stone-500">
-            Signed in<span className="hidden sm:inline"> as <span className="font-medium text-stone-800">{user.email}</span></span>
-          </p>
-          <form action={logout}>
-            <button
-              type="submit"
-              className="rounded-md border border-stone-300 px-3 py-1.5 text-sm text-stone-700 hover:bg-stone-50"
-            >
-              Sign out
-            </button>
-          </form>
-        </header>
-        <main className="p-6">{children}</main>
-      </div>
-    </div>
+    <Shell items={items} email={user.email ?? ""} logout={logout}>
+      {children}
+    </Shell>
   );
 }
