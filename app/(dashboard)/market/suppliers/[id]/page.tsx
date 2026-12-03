@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @next/next/no-img-element */
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/auth";
-import ConfirmSubmit from "../confirm-submit";
+import ConfirmSubmit from "../../confirm-submit";
 import { market, fileUrl, fmtDate } from "@/lib/market";
 
 export const dynamic = "force-dynamic";
