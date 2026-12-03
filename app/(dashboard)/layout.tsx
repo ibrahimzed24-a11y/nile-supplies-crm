@@ -5,6 +5,12 @@ import { getRole, requireUser, signOut } from "@/auth";
 export const dynamic = "force-dynamic";
 
 const NAV = [
+  { href: "/market/suppliers", label: "Mkt suppliers" },
+  { href: "/market/buyers", label: "Mkt buyers" },
+  { href: "/market/subscriptions", label: "Mkt subscriptions" },
+  { href: "/market/listings", label: "Mkt listings" },
+  { href: "/market/requests", label: "Mkt requests" },
+  { href: "/market/revenue", label: "Mkt revenue" },
   { href: "/dashboard", label: "Overview" },
   { href: "/reports", label: "Reports" },
   { href: "/inquiries", label: "Inquiries" },
