@@ -31,11 +31,10 @@ function Section({ title, rows, nameOf }: { title: string; rows: any[]; nameOf: 
 
 export default async function Page() {
   await requireUser();
-  const { suppliers, buyers } = await market.subscriptions();
+  const { buyers } = await market.subscriptions();
   return (
     <div className="p-4 md:p-6">
-      <h1 className="mb-4 text-xl font-semibold text-nile-900">Subscriptions</h1>
-      <Section title="Suppliers" rows={suppliers} nameOf={(r) => r.company_name || r.trade_name || r.email} />
+      <h1 className="mb-4 text-xl font-semibold text-nile-900">Buyer subscriptions</h1>
       <Section title="Buyers" rows={buyers} nameOf={(r) => r.company || r.email} />
     </div>
   );

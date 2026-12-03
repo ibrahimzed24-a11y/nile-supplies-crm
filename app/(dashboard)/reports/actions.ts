@@ -4,7 +4,6 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getAdmin, requireUser } from "@/auth";
 import { ACTIONS, completeReportAction, isActionKey, loadActionItems, queueReportAction } from "@/lib/reports";
-import { runReportsSelfTest } from "@/lib/reports-selftest";
 
 // Every action here is internal: it records a task on the record and never emails or messages anyone.
 
@@ -63,13 +62,3 @@ export async function completeAction(formData: FormData) {
   redirect(back(formData, done ? { done: "1" } : { dup: "already done" }));
 }
 
-// Diagnostics live on the admin-only /debug page, not in the business view.
-export async function runSelfTest() {
-  const user = await getAdmin();
-  if (!user) redirect("/debug?denied=1");
-  const results = await runReportsSelfTest(user.email);
-  const failed = results.filter((r) => !r.pass).length;
-  revalidatePath("/reports");
-  revalidatePath("/debug");
-  redirect("/debug?selftest=" + (results.length - failed) + "-" + failed);
-}
