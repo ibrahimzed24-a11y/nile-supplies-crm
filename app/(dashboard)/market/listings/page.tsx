@@ -3,6 +3,7 @@ import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/auth";
 import { market, fileUrl, fmtDate } from "@/lib/market";
+import ConfirmSubmit from "../confirm-submit";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Market listings" };
@@ -45,11 +46,11 @@ export default async function Page() {
                 <form action={setStatus} className="flex items-center gap-1">
                   <input type="hidden" name="id" value={p.id} /><input type="hidden" name="status" value="rejected" />
                   <input name="reason" required placeholder="reason" className="w-36 rounded-md border border-stone-300 px-2 py-1.5 text-sm" />
-                  <button className="rounded-md border border-red-300 px-3 py-1.5 text-sm text-red-700">Reject</button>
+                  <ConfirmSubmit message="Reject this listing? It stops showing to buyers and the supplier sees the reason." className="rounded-md border border-red-300 px-3 py-1.5 text-sm text-red-700">Reject</ConfirmSubmit>
                 </form>
                 {p.status === "active" && (
                   <form action={setStatus}><input type="hidden" name="id" value={p.id} /><input type="hidden" name="status" value="pending" />
-                    <button className="rounded-md border border-stone-300 px-3 py-1.5 text-sm text-stone-600">Hide</button></form>
+                    <ConfirmSubmit message="Hide this listing? It stops showing to buyers until you approve it again." className="rounded-md border border-stone-300 px-3 py-1.5 text-sm text-stone-600">Hide</ConfirmSubmit></form>
                 )}
                 <Link href={`/market/listings/${p.id}`} className="rounded-md border border-stone-300 px-3 py-1.5 text-sm text-stone-600">Edit</Link>
               </div>
