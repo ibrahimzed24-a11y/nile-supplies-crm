@@ -22,6 +22,14 @@ export async function GET(request: Request) {
     const rows = await query("SELECT * FROM buyer_tasks ORDER BY id");
     return NextResponse.json({ ok: true, count: rows.length, rows }, { headers });
   }
+  if (part === "suppliers") {
+    const rows = await query("SELECT * FROM suppliers ORDER BY id");
+    return NextResponse.json({ ok: true, count: rows.length, rows }, { headers });
+  }
+  if (part === "inquiries") {
+    const rows = await query("SELECT * FROM inquiries ORDER BY id");
+    return NextResponse.json({ ok: true, count: rows.length, rows }, { headers });
+  }
   if (part === "dispatches") {
     const rows = await query("SELECT * FROM email_dispatches WHERE entity_type = 'buyer' ORDER BY id");
     return NextResponse.json({ ok: true, count: rows.length, rows }, { headers });
