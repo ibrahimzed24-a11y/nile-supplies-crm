@@ -11,14 +11,6 @@ const NAV = [
   { href: "/market/listings", label: "Mkt listings" },
   { href: "/market/requests", label: "Mkt requests" },
   { href: "/market/revenue", label: "Mkt revenue" },
-  { href: "/dashboard", label: "Overview" },
-  { href: "/reports", label: "Reports" },
-  { href: "/inquiries", label: "Inquiries" },
-  { href: "/orders", label: "Orders" },
-  { href: "/buyers", label: "Buyers" },
-  { href: "/tasks", label: "Tasks" },
-  { href: "/suppliers", label: "Suppliers" },
-  { href: "/workflows", label: "Workflows" },
 ];
 
 async function logout() {
