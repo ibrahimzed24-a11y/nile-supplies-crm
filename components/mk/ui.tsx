@@ -92,10 +92,10 @@ export function FilterBar({
         name="q"
         defaultValue={q || ""}
         placeholder={placeholder}
-        className="min-w-0 flex-1 basis-48 rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-nile-700 focus:ring-2 focus:ring-nile-100"
+        className="min-w-0 flex-1 basis-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 sm:basis-48 text-sm outline-none focus:border-nile-700 focus:ring-2 focus:ring-nile-100"
       />
       {statuses && (
-        <select name="status" defaultValue={status || ""} className="rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm">
+        <select name="status" defaultValue={status || ""} className="min-w-0 flex-1 rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm sm:flex-none">
           <option value="">All statuses</option>
           {statuses.map((s) => (
             <option key={s} value={s}>{pretty(s)}</option>

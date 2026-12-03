@@ -30,16 +30,16 @@ export default async function Summary() {
     { label: "Open requests", value: c.openRequests, href: "/market/requests" },
   ];
   return (
-    <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5">
+    <div className="mb-5 grid grid-cols-2 gap-2.5 lg:grid-cols-5">
       {items.map((i, n) => (
         <Link
           key={i.label}
           href={i.href}
-          className={`rounded-2xl border p-4 shadow-[0_1px_2px_rgba(15,74,42,0.05)] transition hover:-translate-y-0.5 hover:shadow-md ${
+          className={`rounded-2xl border p-3.5 shadow-[0_1px_2px_rgba(15,74,42,0.05)] transition hover:-translate-y-0.5 hover:shadow-md ${
             i.hot && i.value > 0 ? "border-orange-200 bg-orange-50" : "border-stone-200/80 bg-white"
           } ${n === 0 ? "col-span-2 lg:col-span-1" : ""}`}
         >
-          <p className={`font-display text-3xl font-extrabold ${i.hot && i.value > 0 ? "text-orange-700" : "text-nile-900"}`}>{i.value}</p>
+          <p className={`font-display text-2xl font-extrabold ${i.hot && i.value > 0 ? "text-orange-700" : "text-nile-900"}`}>{i.value}</p>
           <p className="mt-0.5 text-xs font-medium text-stone-500">{i.label}</p>
         </Link>
       ))}
