@@ -30,12 +30,12 @@ export default async function DashboardLayout({ children }: { children: ReactNod
           <p className="font-serif text-xl">Nile Supplies</p>
           <p className="text-xs uppercase tracking-[0.2em] text-gold">CRM</p>
         </div>
-        <nav className="flex gap-1 overflow-x-auto px-3 pb-4 md:flex-col">
+        <nav className="flex flex-wrap gap-1 px-3 pb-4 md:flex-col">
           {nav.map((item) => (
             <Link
               key={item.href}
               href={item.href}
-              className="rounded-md px-3 py-2 text-sm text-white/80 hover:bg-white/10 hover:text-white"
+              className="whitespace-nowrap rounded-md px-3 py-2 text-sm text-white/80 hover:bg-white/10 hover:text-white"
             >
               {item.label}
             </Link>
