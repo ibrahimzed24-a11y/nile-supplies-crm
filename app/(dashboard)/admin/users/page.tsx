@@ -11,10 +11,10 @@ import { createUser, setUserActive, setUserRole } from "./actions";
 export const metadata: Metadata = { title: "Users" };
 export const dynamic = "force-dynamic";
 
-const BUTTON = "rounded-md bg-nile-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-nile-700";
-const BUTTON_LIGHT = "rounded-md border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-stone-700 hover:border-nile-700";
+const BUTTON = "rounded-xl bg-nile-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-nile-900";
+const BUTTON_LIGHT = "rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm font-medium text-stone-700 hover:border-nile-700";
 const INPUT =
-  "mt-1 block w-full rounded-md border border-stone-300 px-3 py-2 outline-none focus:border-nile-700 focus:ring-2 focus:ring-nile-100";
+  "mt-1 block w-full rounded-xl border border-stone-300 px-3 py-2 outline-none focus:border-nile-700 focus:ring-2 focus:ring-nile-100";
 
 type UserRow = {
   id: string;
@@ -61,58 +61,38 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
       {users.error ? <DbNotice error={users.error} /> : null}
 
       <Card title="Staff accounts">
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-stone-200 text-sm">
-            <thead className="bg-nile-50 text-left text-xs font-semibold uppercase tracking-wide text-nile-700">
-              <tr>
-                <th className="px-3 py-2">Name</th>
-                <th className="px-3 py-2">Email</th>
-                <th className="px-3 py-2">Role</th>
-                <th className="px-3 py-2">Status</th>
-                <th className="px-3 py-2">Last sign-in</th>
-                <th className="px-3 py-2 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-stone-100">
-              {(users.rows ?? []).map((u) => {
-                const self = u.email.toLowerCase() === admin.email.toLowerCase();
-                return (
-                  <tr key={u.id}>
-                    <td className="px-3 py-2 font-medium text-stone-900">
-                      {u.name || "—"}
-                      {self ? <span className="ml-2 text-xs text-stone-500">(you)</span> : null}
-                    </td>
-                    <td className="px-3 py-2 text-stone-700">{u.email}</td>
-                    <td className="px-3 py-2">
-                      <Badge tone={u.role === "admin" ? "green" : "stone"}>{u.role}</Badge>
-                    </td>
-                    <td className="px-3 py-2">
-                      <Badge tone={u.is_active ? "green" : "red"}>{u.is_active ? "active" : "disabled"}</Badge>
-                    </td>
-                    <td className="px-3 py-2 text-stone-500">{u.last_login_at ? u.last_login_at.slice(0, 16).replace("T", " ") + " UTC" : "never"}</td>
-                    <td className="px-3 py-2">
-                      {self ? (
-                        <span className="text-xs text-stone-400">Manage your own role elsewhere</span>
-                      ) : (
-                        <div className="flex justify-end gap-2">
-                          <form action={setUserActive}>
-                            <input type="hidden" name="id" value={u.id} />
-                            <input type="hidden" name="active" value={u.is_active ? "0" : "1"} />
-                            <button className={BUTTON_LIGHT}>{u.is_active ? "Deactivate" : "Restore"}</button>
-                          </form>
-                          <form action={setUserRole}>
-                            <input type="hidden" name="id" value={u.id} />
-                            <input type="hidden" name="role" value={u.role === "admin" ? "staff" : "admin"} />
-                            <button className={BUTTON_LIGHT}>{u.role === "admin" ? "Make staff" : "Make admin"}</button>
-                          </form>
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="space-y-3">
+          {(users.rows ?? []).map((u) => {
+            const self = u.email.toLowerCase() === admin.email.toLowerCase();
+            return (
+              <div key={u.id} className="rounded-xl border border-stone-200 p-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-display text-base font-extrabold text-nile-900">
+                    {u.name || <span className="font-normal italic text-stone-400">Name not set</span>}
+                    {self ? <span className="ml-2 text-xs font-normal text-stone-500">(you)</span> : null}
+                  </p>
+                  <Badge tone={u.role === "admin" ? "green" : "stone"}>{u.role}</Badge>
+                  <Badge tone={u.is_active ? "green" : "red"}>{u.is_active ? "active" : "disabled"}</Badge>
+                </div>
+                <p className="mt-1 break-all text-sm text-stone-500">{u.email}</p>
+                <p className="text-sm text-stone-500">Last sign-in: {u.last_login_at ? u.last_login_at.slice(0, 16).replace("T", " ") + " UTC" : "never"}</p>
+                {self ? null : (
+                  <div className="mt-3 flex flex-wrap gap-2 border-t border-stone-100 pt-3">
+                    <form action={setUserActive}>
+                      <input type="hidden" name="id" value={u.id} />
+                      <input type="hidden" name="active" value={u.is_active ? "0" : "1"} />
+                      <button className={BUTTON_LIGHT}>{u.is_active ? "Deactivate" : "Restore"}</button>
+                    </form>
+                    <form action={setUserRole}>
+                      <input type="hidden" name="id" value={u.id} />
+                      <input type="hidden" name="role" value={u.role === "admin" ? "staff" : "admin"} />
+                      <button className={BUTTON_LIGHT}>{u.role === "admin" ? "Make staff" : "Make admin"}</button>
+                    </form>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </Card>
 

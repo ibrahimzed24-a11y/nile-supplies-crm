@@ -8,9 +8,9 @@ import { changePassword } from "./actions";
 export const metadata: Metadata = { title: "Account" };
 export const dynamic = "force-dynamic";
 
-const BUTTON = "rounded-md bg-nile-900 px-4 py-2 text-sm font-medium text-white hover:bg-nile-700";
+const BUTTON = "rounded-xl bg-nile-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-nile-900";
 const INPUT =
-  "mt-1 block w-full rounded-md border border-stone-300 px-3 py-2 outline-none focus:border-nile-700 focus:ring-2 focus:ring-nile-100";
+  "mt-1 block w-full rounded-xl border border-stone-300 px-3 py-2 outline-none focus:border-nile-700 focus:ring-2 focus:ring-nile-100";
 
 const MESSAGES: Record<string, string> = {
   current: "Enter your current password. (If your account has no password yet, ask an administrator to set one from Users.)",

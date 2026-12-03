@@ -15,7 +15,7 @@ export function PageHeader({ title, description, actions }: { title: string; des
   return (
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h1 className="font-serif text-2xl text-nile-900">{title}</h1>
+        <h1 className="font-display text-2xl font-extrabold tracking-tight text-nile-900">{title}</h1>
         <p className="mt-1 text-sm text-stone-600">{description}</p>
       </div>
       {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}

@@ -1,7 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { requireUser } from "@/auth";
 import { market } from "@/lib/market";
-import Summary from "@/components/mk/Summary";
 import { Card, Empty, PageHead } from "@/components/mk/ui";
 
 export const dynamic = "force-dynamic";
@@ -19,20 +18,17 @@ export default async function Page() {
   );
   return (
     <div>
-      <PageHead title="Revenue" sub="Payments recorded from PayPal" />
-      <Summary />
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        {card(`Suppliers · ${thisMonth}`, sum("supplier", thisMonth).toFixed(2))}
-        {card(`Buyers · ${thisMonth}`, sum("buyer", thisMonth).toFixed(2))}
-        {card(`Suppliers · ${lastMonth}`, sum("supplier", lastMonth).toFixed(2))}
-        {card(`Buyers · ${lastMonth}`, sum("buyer", lastMonth).toFixed(2))}
+      <PageHead title="Revenue" sub="Buyer subscription payments recorded from PayPal" />
+      <div className="grid grid-cols-2 gap-3">
+        {card(`This month · ${thisMonth}`, sum("buyer", thisMonth).toFixed(2))}
+        {card(`Last month · ${lastMonth}`, sum("buyer", lastMonth).toFixed(2))}
       </div>
       <h2 className="mb-3 mt-8 font-display text-lg font-extrabold text-nile-900">Payments by month</h2>
-      {rows.length ? (
+      {rows.some((r: any) => r.side === "buyer") ? (
         <Card className="divide-y divide-stone-100 !p-0">
-          {rows.map((r: any, i: number) => (
+          {rows.filter((r: any) => r.side === "buyer").map((r: any, i: number) => (
             <div key={i} className="flex items-center justify-between px-4 py-3 text-sm">
-              <span>{r.month} · <span className="capitalize">{r.side}</span> · {r.payments} payments</span>
+              <span>{r.month} · {r.payments} payments</span>
               <b className="text-nile-900">${Number(r.total || 0).toFixed(2)}</b>
             </div>
           ))}

@@ -23,8 +23,8 @@ export function Notice({ tone, children }: { tone: "success" | "error"; children
 
 export function Card({ title, children, id }: { title: string; children: ReactNode; id?: string }) {
   return (
-    <section id={id} className="space-y-3 rounded-xl border border-stone-200 bg-white p-5 shadow-sm">
-      <h2 className="font-serif text-lg text-nile-900">{title}</h2>
+    <section id={id} className="space-y-3 rounded-2xl border border-stone-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,74,42,0.05)]">
+      <h2 className="font-display text-lg font-extrabold text-nile-900">{title}</h2>
       {children}
     </section>
   );
