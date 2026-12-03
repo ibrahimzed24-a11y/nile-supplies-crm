@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/auth";
+import ConfirmSubmit from "../confirm-submit";
 import { market, fmtDate } from "@/lib/market";
 
 export const dynamic = "force-dynamic";
@@ -47,7 +48,7 @@ export default async function Page() {
               )}
               {s.status !== "suspended" && (
                 <form action={setStatus}><input type="hidden" name="id" value={s.id} /><input type="hidden" name="status" value="suspended" />
-                  <button className="rounded-md border border-red-300 px-3 py-1.5 text-sm text-red-700">Suspend</button></form>
+                  <ConfirmSubmit message="Suspend this supplier? Their listings stop showing to buyers." className="rounded-md border border-red-300 px-3 py-1.5 text-sm text-red-700">Suspend</ConfirmSubmit></form>
               )}
             </div>
           </div>

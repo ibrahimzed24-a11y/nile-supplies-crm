@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @next/next/no-img-element */
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/auth";
+import ConfirmSubmit from "../confirm-submit";
 import { market, fileUrl, fmtDate } from "@/lib/market";
 
 export const dynamic = "force-dynamic";
@@ -26,8 +27,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       <p className="mb-4 text-sm text-stone-500">Certs: {s.certs ? JSON.parse(s.certs).join(", ") || "—" : "—"} · website: {s.website || "—"} · PayPal: {s.paypal_subscription_id || "—"}</p>
       <div className="mb-6 flex gap-2">
         <form action={setStatus}><input type="hidden" name="id" value={s.id} /><input type="hidden" name="status" value="approved" /><button className="rounded-md bg-nile-700 px-3 py-1.5 text-sm text-white">Approve</button></form>
-        <form action={setStatus}><input type="hidden" name="id" value={s.id} /><input type="hidden" name="status" value="suspended" /><button className="rounded-md border border-red-300 px-3 py-1.5 text-sm text-red-700">Suspend</button></form>
-        <form action={setStatus}><input type="hidden" name="id" value={s.id} /><input type="hidden" name="status" value="rejected" /><button className="rounded-md border border-stone-300 px-3 py-1.5 text-sm text-stone-600">Reject</button></form>
+        <form action={setStatus}><input type="hidden" name="id" value={s.id} /><input type="hidden" name="status" value="suspended" /><ConfirmSubmit message="Suspend this supplier? Their listings stop showing to buyers." className="rounded-md border border-red-300 px-3 py-1.5 text-sm text-red-700">Suspend</ConfirmSubmit></form>
+        <form action={setStatus}><input type="hidden" name="id" value={s.id} /><input type="hidden" name="status" value="rejected" /><ConfirmSubmit message="Reject this supplier? This is recorded on their account." className="rounded-md border border-stone-300 px-3 py-1.5 text-sm text-stone-600">Reject</ConfirmSubmit></form>
       </div>
       <h2 className="mb-2 font-semibold text-nile-900">Documents ({documents.length})</h2>
       <ul className="mb-6 space-y-1 text-sm">
