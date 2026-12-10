@@ -21,7 +21,10 @@ export default async function DashboardLayout({ children }: { children: ReactNod
     { href: "/market/listings", label: "Listings", icon: "listings", badge: c.pendingListings },
     { href: "/market/requests", label: "Requests", icon: "requests" },
     { href: "/market/revenue", label: "Revenue", icon: "revenue" },
-    ...(role === "admin" ? [{ href: "/admin/users", label: "Users", icon: "users" }] : []),
+    ...(role === "admin" ? [
+      { href: "/admin/users", label: "Users", icon: "users" },
+      { href: "/admin/outreach-contacts", label: "Outreach Contacts", icon: "buyers" },
+    ] : []),
     { href: "/account", label: "Account", icon: "account" },
   ];
   return (
