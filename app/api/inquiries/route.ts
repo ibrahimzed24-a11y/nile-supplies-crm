@@ -14,6 +14,7 @@ import {
   uploadToBlob,
 } from "@/lib/files";
 import { dispatchSupplierRfq } from "@/lib/rfq";
+import { checkBuyerRequest } from "@/lib/intake-check";
 import { isTestAddress } from "@/lib/testmode";
 import { findRecentDuplicate, inquiryDedupHash, recordDuplicate, workflowEnabled } from "@/lib/workflows";
 
@@ -138,6 +139,13 @@ export async function POST(request: Request) {
   if (!company) errors.push("buyer_company is required.");
   if (email && !EMAIL.test(email)) errors.push("buyer_email is not a valid email address.");
   if (!details) errors.push("details is required.");
+  // A buyer request must name a product and a quantity and read as a request to buy. A supplier's
+  // sales pitch submitted through this form is refused here, before the inquiry or any RFQ exists
+  // (WEB-00034, 29 Dec 2026).
+  if (details) {
+    const intakeCheck = checkBuyerRequest({ details, category, product: s(fields.product, 200), quantity: s(fields.quantity, 200) });
+    if (!intakeCheck.ok) errors.push(...intakeCheck.errors);
+  }
   if (files.length > MAX_FILES) errors.push(`At most ${MAX_FILES} attachments.`);
   if (files.reduce((sum, f) => sum + f.size, 0) > MAX_UPLOAD_BYTES) errors.push("Attachments must total 4 MB or less.");
   for (const f of files) {

@@ -1,4 +1,5 @@
 import { Resend } from "resend";
+import { checkBuyerRequest } from "./intake-check";
 import { query } from "@/lib/db";
 import { BUSINESS_PHONES, OPS_EMAIL, claimDispatch, cleanEnv, escapeHtml, finishDispatch, type SendResult } from "@/lib/email";
 import { fileExtension } from "@/lib/files";
@@ -483,6 +484,13 @@ export async function dispatchSupplierRfq(inquiryId: string): Promise<RfqOutcome
     if (!inquiry) return { ...outcome, error: "inquiry not found" };
     outcome.status = inquiry.status;
     if (inquiry.status !== "new") return outcome;
+    // The same intake rule the form applies, checked again here so a retry, a replayed request or any
+    // other caller can never relay a message that is not a request to buy.
+    const guard = checkBuyerRequest({ details: inquiry.details ?? "", category: inquiry.category });
+    if (!guard.ok) {
+      await note(inquiry.id, `Supplier RFQ not sent: ${guard.errors.join(" ")}`);
+      return { ...outcome, result: "skipped", error: guard.errors[0] ?? "intake check failed" };
+    }
     // An RFQ sent before the Arabic emails (one slot with an empty period) counts as sent.
     const earlier = await query(
       "SELECT 1 FROM email_dispatches WHERE kind = 'supplier_rfq' AND entity_type = 'inquiry' AND entity_id = $1 AND period = '' AND status <> 'failed'",
